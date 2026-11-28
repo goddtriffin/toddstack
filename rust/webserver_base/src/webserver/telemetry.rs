@@ -1,15 +1,19 @@
 //! Request ids and Prometheus metrics, on for every server.
 
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::OnceLock;
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use axum::Router;
+use axum::body::{Body, Bytes};
 use axum::extract::{MatchedPath, Request};
 use axum::http::{HeaderName, HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::get;
+use http_body::{Frame, SizeHint};
 use metrics_exporter_prometheus::{
     Matcher, PrometheusBuilder, PrometheusHandle, PrometheusRecorder,
 };
@@ -36,9 +40,34 @@ pub const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id"
 /// characters; anything longer or stranger is replaced rather than logged.
 const MAX_REQUEST_ID_LEN: usize = 64;
 
-/// Seconds. Sized for page loads: a few milliseconds to a slow ten seconds.
-const DURATION_BUCKETS: [f64; 11] = [
-    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
+/// Seconds: the OpenTelemetry default boundaries, so dashboards and
+/// cross-project comparisons line up.
+const DURATION_BUCKETS: [f64; 14] = [
+    0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
+];
+
+/// Bytes: 256 B to 4 MiB, for request and response bodies.
+const SIZE_BUCKETS: [f64; 8] = [
+    256.0,
+    1024.0,
+    4096.0,
+    16384.0,
+    65536.0,
+    262_144.0,
+    1_048_576.0,
+    4_194_304.0,
+];
+
+const DURATION_METRICS: [&str; 2] = [
+    "http_request_duration_seconds",
+    "http_client_request_duration_seconds",
+];
+
+const SIZE_METRICS: [&str; 4] = [
+    "http_request_body_size_bytes",
+    "http_response_body_size_bytes",
+    "http_client_request_body_size_bytes",
+    "http_client_response_body_size_bytes",
 ];
 
 /// Histograms are only drained into their buckets by upkeep.
@@ -58,13 +87,18 @@ pub(crate) fn set_release(release: &str) {
 /// over the one global recorder slot.
 pub(crate) fn handle() -> &'static PrometheusHandle {
     HANDLE.get_or_init(|| {
-        let recorder: PrometheusRecorder = PrometheusBuilder::new()
-            .set_buckets_for_metric(
-                Matcher::Full(String::from("http_request_duration_seconds")),
-                &DURATION_BUCKETS,
-            )
-            .expect("the duration buckets are non-empty")
-            .build_recorder();
+        let mut builder: PrometheusBuilder = PrometheusBuilder::new();
+        for (names, buckets) in [
+            (DURATION_METRICS.as_slice(), DURATION_BUCKETS.as_slice()),
+            (SIZE_METRICS.as_slice(), SIZE_BUCKETS.as_slice()),
+        ] {
+            for name in names {
+                builder = builder
+                    .set_buckets_for_metric(Matcher::Full((*name).to_owned()), buckets)
+                    .expect("the buckets are non-empty");
+            }
+        }
+        let recorder: PrometheusRecorder = builder.build_recorder();
         let handle: PrometheusHandle = recorder.handle();
         let _ = metrics::set_global_recorder(recorder);
         let release: String = RELEASE.get().cloned().unwrap_or_default();
@@ -217,10 +251,75 @@ fn method_label(method: &Method) -> &'static str {
     }
 }
 
-/// `http_requests_total`, `http_request_duration_seconds` and
+/// Passes a body through untouched, counting its bytes as they stream (never
+/// buffering), and records the total to a size histogram when dropped: at the
+/// end of the stream, or early if the peer disconnects or the handler stops
+/// reading. So a request size is the bytes the app read.
+struct CountedBody {
+    inner: Body,
+    bytes: u64,
+    metric: &'static str,
+    method: &'static str,
+    route: String,
+}
+
+impl CountedBody {
+    fn wrap(body: Body, metric: &'static str, method: &'static str, route: &str) -> Body {
+        Body::new(Self {
+            inner: body,
+            bytes: 0,
+            metric,
+            method,
+            route: route.to_owned(),
+        })
+    }
+}
+
+impl http_body::Body for CountedBody {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        let polled: Poll<Option<Result<Frame<Bytes>, axum::Error>>> =
+            Pin::new(&mut self.inner).poll_frame(context);
+        if let Poll::Ready(Some(Ok(frame))) = &polled
+            && let Some(data) = frame.data_ref()
+        {
+            self.bytes += data.len() as u64;
+        }
+        polled
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+impl Drop for CountedBody {
+    fn drop(&mut self) {
+        metrics::histogram!(
+            self.metric,
+            "method" => self.method,
+            "route" => std::mem::take(&mut self.route)
+        )
+        .record(self.bytes as f64);
+    }
+}
+
+/// `http_requests_total`, `http_request_duration_seconds`,
+/// `http_request_body_size_bytes`, `http_response_body_size_bytes` and
 /// `http_requests_in_flight`, labelled by route pattern (`/blog/{slug}`, never
 /// the raw path) so the series count stays bounded. Unmatched paths share
 /// `unmatched`.
+///
+/// Sits inside compression, so the response size is the bytes before it.
 pub(crate) async fn http_metrics(request: Request, next: Next) -> Response {
     let method: &'static str = method_label(request.method());
     let route: String = request.extensions().get::<MatchedPath>().map_or_else(
@@ -229,9 +328,17 @@ pub(crate) async fn http_metrics(request: Request, next: Next) -> Response {
     );
     let started: Instant = Instant::now();
 
+    let (parts, body) = request.into_parts();
+    let request: Request = Request::from_parts(
+        parts,
+        CountedBody::wrap(body, "http_request_body_size_bytes", method, &route),
+    );
+
     metrics::gauge!("http_requests_in_flight").increment(1.0);
     let response: Response = next.run(request).await;
     metrics::gauge!("http_requests_in_flight").decrement(1.0);
+    let response: Response = response
+        .map(|body: Body| CountedBody::wrap(body, "http_response_body_size_bytes", method, &route));
 
     let status: String = response.status().as_u16().to_string();
     metrics::counter!(
@@ -391,6 +498,56 @@ mod tests {
         for listener in ["app", "metrics"] {
             let series: String = format!(r#"http_accept_errors_total{{listener="{listener}"}} 0"#);
             assert!(rendered.contains(&series), "{series} missing: {rendered}");
+        }
+    }
+
+    async fn echo(body: String) -> String {
+        body
+    }
+
+    #[tokio::test]
+    async fn request_and_response_sizes_are_counted_under_the_route_pattern() {
+        let _ = handle();
+        let router: Router = Router::new()
+            .route("/size_test/{id}", axum::routing::post(echo))
+            .layer(axum::middleware::from_fn(super::http_metrics));
+        let request: Request<Body> = Request::post("/size_test/98765")
+            .body(Body::from("x".repeat(2000)))
+            .expect("valid");
+        let response: Response = router.oneshot(request).await.expect("infallible");
+        let body: axum::body::Bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("readable");
+        assert_eq!(2000, body.len());
+
+        let rendered: String = handle().render();
+        let labels: &str = r#"method="POST",route="/size_test/{id}""#;
+        for metric in [
+            "http_request_body_size_bytes",
+            "http_response_body_size_bytes",
+        ] {
+            let count: String = format!("{metric}_count{{{labels}}} 1");
+            assert!(rendered.contains(&count), "{count} missing: {rendered}");
+            let sum: String = format!("{metric}_sum{{{labels}}} 2000");
+            assert!(rendered.contains(&sum), "{sum} missing: {rendered}");
+            let bucket: String = format!("{metric}_bucket{{{labels},le=\"4096\"}} 1");
+            assert!(rendered.contains(&bucket), "{bucket} missing: {rendered}");
+        }
+        assert!(!rendered.contains("98765"), "raw paths never become labels");
+    }
+
+    #[test]
+    fn the_duration_buckets_are_the_opentelemetry_defaults() {
+        let _ = handle();
+        metrics::histogram!("http_request_duration_seconds", "method" => "GET", "route" => "/bucket_test")
+            .record(0.06);
+        let rendered: String = handle().render();
+        for le in [
+            "0.005", "0.01", "0.025", "0.05", "0.075", "0.1", "0.25", "0.5", "0.75", "1", "2.5",
+            "5", "7.5", "10", "+Inf",
+        ] {
+            let bucket: String = format!(r#"route="/bucket_test",le="{le}""#);
+            assert!(rendered.contains(&bucket), "{bucket} missing: {rendered}");
         }
     }
 

@@ -61,6 +61,7 @@ webserver = [
   "dep:tower-http",
   "dep:tokio",
   "dep:metrics",
+  "dep:http-body",
   "dep:metrics-exporter-prometheus",
   "dep:md5",
   "dep:jiff",
@@ -111,6 +112,8 @@ tower-http = { workspace = true, optional = true }
 
 # webserver (Prometheus metrics on every server)
 metrics = { workspace = true, optional = true }
+# request and response size histograms count bytes as the body streams
+http-body = { workspace = true, optional = true }
 metrics-exporter-prometheus = { workspace = true, optional = true }
 
 # webserver (serve loop), telegram (delivery worker)

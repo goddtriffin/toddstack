@@ -1052,7 +1052,10 @@ at once would collide. Every server exports:
 | metric | labels |
 |---|---|
 | `http_requests_total` | `method`, `route`, `status` |
-| `http_request_duration_seconds` (histogram, 5 ms to 10 s) | `method`, `route` |
+| `http_request_duration_seconds` (histogram, OpenTelemetry buckets, 5 ms to 10 s) | `method`, `route` |
+| `http_request_body_size_bytes` (histogram, 256 B to 4 MiB) | `method`, `route` |
+| `http_response_body_size_bytes` (histogram, 256 B to 4 MiB) | `method`, `route` |
+| `http_client_request_duration_seconds` (histogram, same buckets), `http_client_request_body_size_bytes`, `http_client_response_body_size_bytes` | `target`, `route`, `status` |
 | `http_requests_in_flight` | |
 | `http_open_connections` (gauge; upgraded connections count until they close) | `listener` (`app`, `metrics`) |
 | `http_accept_errors_total` | `listener` (`app`, `metrics`) |
@@ -1061,6 +1064,33 @@ at once would collide. Every server exports:
 `route` is the **route pattern** (`/blog/{slug}`), never the raw path, and every
 unmatched path shares `unmatched`, so a crawler cannot grow the series count.
 Unusual methods share `other` for the same reason.
+
+Sizes are counted as the body streams, never buffered, and recorded when the
+body ends or is dropped: a request size is the bytes the handler read, and a
+response size is the bytes before compression (a client that disconnects early
+records what was sent). Both are 0 for a bodyless request.
+
+**Outbound calls.** The calls your app makes to other services are not seen by
+the server metrics; record each one so a slow dependency shows up next to your
+routes. `target` is the service and `route` the call's template, both
+`&'static str` so they cannot come from ids or user input. `status` is the HTTP
+status, `other` outside 100 to 599, or `error` when no response came (timeout,
+refused connection). A size you do not know (a streamed body) is `None` and
+records nothing.
+
+```rust
+use webserver_base::webserver::OutboundCall;
+
+let call: OutboundCall = OutboundCall::start("accounts", "/v1/users/{id}").request_bytes(body.len() as u64);
+let result = client.post(url).body(body).send().await;
+match &result {
+    Ok(response) => call.finish(Some(response.status().as_u16()), response.content_length()),
+    Err(_) => call.finish(None, None),
+}
+```
+
+`record_outbound(target, route, status, elapsed, request_bytes, response_bytes)`
+is the same without the timer.
 
 Your own metrics use the re-exported [`metrics`](https://docs.rs/metrics) crate
 and appear on the same endpoint:
