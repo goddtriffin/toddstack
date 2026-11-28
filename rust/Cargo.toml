@@ -63,6 +63,7 @@ axum = { version = "0.8.9", features = [
   "tokio",
 ] }
 axum-extra = { version = "0.12.6", features = ["routing"] }
+http-body = "1.1.0"
 hyper = { version = "1.12.0", features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["server", "service", "tokio"] }
 tower = { version = "0.5.3", features = ["full"] }
@@ -74,7 +75,6 @@ reqwest = { version = "0.13.5", default-features = false, features = [
 
 # metrics
 metrics = "0.24.6"
-http-body = "1.0.1"
 metrics-exporter-prometheus = { version = "0.18.3", default-features = false }
 
 # tracing

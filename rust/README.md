@@ -1068,7 +1068,12 @@ Unusual methods share `other` for the same reason.
 Sizes are counted as the body streams, never buffered, and recorded when the
 body ends or is dropped: a request size is the bytes the handler read, and a
 response size is the bytes before compression (a client that disconnects early
-records what was sent). Both are 0 for a bodyless request.
+records what was sent). Both are 0 for a bodyless request (and for HEAD, 204
+and 304 responses). A `text/event-stream` (SSE) response records no size: it
+stays open for hours, so one huge sample would land when it ends, and every
+open stream would fire at once on a deploy. Its
+`http_request_duration_seconds` is the time to the response headers, not the
+stream's lifetime.
 
 **Outbound calls.** The calls your app makes to other services are not seen by
 the server metrics; record each one so a slow dependency shows up next to your
@@ -1081,13 +1086,26 @@ records nothing.
 ```rust
 use webserver_base::webserver::OutboundCall;
 
-let call: OutboundCall = OutboundCall::start("accounts", "/v1/users/{id}").request_bytes(body.len() as u64);
+let call: OutboundCall = OutboundCall::start("accounts", "/v1/users/{id}")
+    .request_bytes(u64::try_from(body.len()).unwrap_or(u64::MAX));
 let result = client.post(url).body(body).send().await;
-match &result {
-    Ok(response) => call.finish(Some(response.status().as_u16()), response.content_length()),
+match result {
+    Ok(response) => {
+        let status: u16 = response.status().as_u16();
+        // Record after the body is read: `content_length()` is often `None`
+        // at the headers, so pass the real byte count.
+        match response.bytes().await {
+            Ok(bytes) => call.finish(Some(status), u64::try_from(bytes.len()).ok()),
+            Err(_) => call.finish(Some(status), None),
+        }
+    }
     Err(_) => call.finish(None, None),
 }
 ```
+
+A call dropped without `finish` (an early `?` on a timeout or refused
+connection) is recorded once as `status="error"` with its duration so far and
+no sizes.
 
 `record_outbound(target, route, status, elapsed, request_bytes, response_bytes)`
 is the same without the timer.
