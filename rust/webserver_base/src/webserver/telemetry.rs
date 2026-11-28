@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::{MatchedPath, Request};
+use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderName, HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::Response;
@@ -322,13 +323,29 @@ impl Drop for CountedBody {
     }
 }
 
+/// A server-sent-events response never ends on its own, so its size is not
+/// sampled: one huge value per stream, all at once when a deploy closes them.
+fn is_event_stream(response: &Response) -> bool {
+    response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value: &HeaderValue| value.to_str().ok())
+        .is_some_and(|value: &str| {
+            value.split(';').next().is_some_and(|essence: &str| {
+                essence.trim().eq_ignore_ascii_case("text/event-stream")
+            })
+        })
+}
+
 /// `http_requests_total`, `http_request_duration_seconds`,
 /// `http_request_body_size_bytes`, `http_response_body_size_bytes` and
 /// `http_requests_in_flight`, labelled by route pattern (`/blog/{slug}`, never
 /// the raw path) so the series count stays bounded. Unmatched paths share
 /// `unmatched`.
 ///
-/// Sits inside compression, so the response size is the bytes before it.
+/// Sits inside compression, so the response size is the bytes before it. A
+/// `text/event-stream` response records no size, and its duration is the time
+/// to the response headers.
 pub(crate) async fn http_metrics(request: Request, next: Next) -> Response {
     let method: &'static str = method_label(request.method());
     let route: String = request.extensions().get::<MatchedPath>().map_or_else(
@@ -346,8 +363,13 @@ pub(crate) async fn http_metrics(request: Request, next: Next) -> Response {
     metrics::gauge!("http_requests_in_flight").increment(1.0);
     let response: Response = next.run(request).await;
     metrics::gauge!("http_requests_in_flight").decrement(1.0);
-    let response: Response = response
-        .map(|body: Body| CountedBody::wrap(body, "http_response_body_size_bytes", method, &route));
+    let response: Response = if is_event_stream(&response) {
+        response
+    } else {
+        response.map(|body: Body| {
+            CountedBody::wrap(body, "http_response_body_size_bytes", method, &route)
+        })
+    };
 
     let status: String = response.status().as_u16().to_string();
     metrics::counter!(
@@ -543,6 +565,115 @@ mod tests {
             assert!(rendered.contains(&bucket), "{bucket} missing: {rendered}");
         }
         assert!(!rendered.contains("98765"), "raw paths never become labels");
+    }
+
+    fn status_only(status: StatusCode) -> Response {
+        let mut response: Response = Response::new(Body::empty());
+        *response.status_mut() = status;
+        response
+    }
+
+    async fn events() -> Response {
+        Response::builder()
+            .header("content-type", "text/event-stream; charset=utf-8")
+            .body(Body::from("data: hi\n\n"))
+            .expect("valid")
+    }
+
+    fn metric_router() -> Router {
+        Router::new()
+            .route(
+                "/empty_204",
+                axum::routing::get(|| async { status_only(StatusCode::NO_CONTENT) }),
+            )
+            .route(
+                "/empty_304",
+                axum::routing::get(|| async { status_only(StatusCode::NOT_MODIFIED) }),
+            )
+            .route("/head_test", axum::routing::get(echo_static))
+            .route("/sse_test", axum::routing::get(events))
+            .route("/gone_test", axum::routing::post(echo))
+            .layer(axum::middleware::from_fn(super::http_metrics))
+    }
+
+    async fn echo_static() -> &'static str {
+        "hello"
+    }
+
+    async fn drain(response: Response) {
+        let _ = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+    }
+
+    #[tokio::test]
+    async fn head_204_and_304_record_a_zero_response_size() {
+        let _ = handle();
+        for (request, route, method) in [
+            (Request::head("/head_test"), "/head_test", "HEAD"),
+            (Request::get("/empty_204"), "/empty_204", "GET"),
+            (Request::get("/empty_304"), "/empty_304", "GET"),
+        ] {
+            let response: Response = metric_router()
+                .oneshot(request.body(Body::empty()).expect("valid"))
+                .await
+                .expect("infallible");
+            drain(response).await;
+
+            let rendered: String = handle().render();
+            let labels: String = format!(r#"method="{method}",route="{route}""#);
+            for series in ["_count", "_sum"] {
+                let line: String = format!(
+                    "http_response_body_size_bytes{series}{{{labels}}} {}",
+                    i32::from(series == "_count")
+                );
+                assert!(rendered.contains(&line), "{line} missing: {rendered}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_event_stream_records_no_response_size() {
+        let _ = handle();
+        let response: Response = metric_router()
+            .oneshot(
+                Request::get("/sse_test")
+                    .body(Body::empty())
+                    .expect("valid"),
+            )
+            .await
+            .expect("infallible");
+        drain(response).await;
+
+        let rendered: String = handle().render();
+        assert!(
+            !rendered
+                .contains(r#"http_response_body_size_bytes_count{method="GET",route="/sse_test"}"#),
+            "{rendered}"
+        );
+        assert!(
+            rendered
+                .contains(r#"http_requests_total{method="GET",route="/sse_test",status="200"}"#),
+            "the request itself is still counted: {rendered}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_client_that_disconnects_early_still_records_once() {
+        let _ = handle();
+        let response: Response = metric_router()
+            .oneshot(
+                Request::post("/gone_test")
+                    .body(Body::from("x".repeat(100)))
+                    .expect("valid"),
+            )
+            .await
+            .expect("infallible");
+        // The client goes away without reading the body.
+        drop(response);
+
+        let rendered: String = handle().render();
+        let line: &str =
+            r#"http_response_body_size_bytes_count{method="POST",route="/gone_test"} 1"#;
+        assert!(rendered.contains(line), "{line} missing: {rendered}");
     }
 
     #[test]

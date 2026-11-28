@@ -11,6 +11,8 @@ Earlier releases are described in the git history and the README.
 - New outbound-call metrics `http_client_request_duration_seconds`, `http_client_request_body_size_bytes` and
   `http_client_response_body_size_bytes` (`target`, `route`, `status`), recorded with `OutboundCall` or
   `record_outbound`. See the README.
+- `text/event-stream` responses record no response size (they never end on their own). An `OutboundCall` dropped
+  without `finish` records `status="error"`.
 - New dependency `http-body` (already in the tree through axum), under the `webserver` feature.
 
 ## 0.4.4

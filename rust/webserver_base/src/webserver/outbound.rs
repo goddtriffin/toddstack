@@ -58,7 +58,9 @@ pub fn record_outbound(
 /// call.finish(Some(200), Some(2048));
 /// ```
 ///
-/// Dropping it without `finish` records nothing.
+/// Dropping it without `finish` (a timeout or refused connection that exits
+/// early through `?`) records the duration so far as `status="error"`, with no
+/// sizes.
 #[derive(Debug)]
 #[must_use = "call finish() when the response (or the failure) arrives"]
 pub struct OutboundCall {
@@ -66,6 +68,7 @@ pub struct OutboundCall {
     route: &'static str,
     started: Instant,
     request_bytes: Option<u64>,
+    finished: bool,
 }
 
 impl OutboundCall {
@@ -76,6 +79,7 @@ impl OutboundCall {
             route,
             started: Instant::now(),
             request_bytes: None,
+            finished: false,
         }
     }
 
@@ -87,7 +91,8 @@ impl OutboundCall {
 
     /// Records the call: its status (`None` when no response came) and the
     /// response body's size, when known.
-    pub fn finish(self, status: Option<u16>, response_bytes: Option<u64>) {
+    pub fn finish(mut self, status: Option<u16>, response_bytes: Option<u64>) {
+        self.finished = true;
         record_outbound(
             self.target,
             self.route,
@@ -96,6 +101,21 @@ impl OutboundCall {
             self.request_bytes,
             response_bytes,
         );
+    }
+}
+
+impl Drop for OutboundCall {
+    fn drop(&mut self) {
+        if !self.finished {
+            record_outbound(
+                self.target,
+                self.route,
+                None,
+                self.started.elapsed(),
+                None,
+                None,
+            );
+        }
     }
 }
 
@@ -167,6 +187,38 @@ mod tests {
         assert!(
             !rendered.contains(r#"body_size_bytes_count{target="unit_down""#),
             "unknown sizes record nothing"
+        );
+    }
+
+    #[test]
+    fn a_call_dropped_without_finish_records_one_error() {
+        let _ = handle();
+        {
+            let _call: OutboundCall =
+                OutboundCall::start("unit_dropped", "/early").request_bytes(10);
+        }
+        OutboundCall::start("unit_finished", "/once").finish(Some(200), None);
+
+        let rendered: String = handle().render();
+        assert!(
+            rendered.contains(
+                r#"http_client_request_duration_seconds_count{target="unit_dropped",route="/early",status="error"} 1"#
+            ),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains(r#"body_size_bytes_count{target="unit_dropped""#),
+            "a dropped call records no sizes"
+        );
+        assert!(
+            rendered.contains(
+                r#"http_client_request_duration_seconds_count{target="unit_finished",route="/once",status="200"} 1"#
+            ),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains(r#"target="unit_finished",route="/once",status="error""#),
+            "finish must not also record on drop"
         );
     }
 }
