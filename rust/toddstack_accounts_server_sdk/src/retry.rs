@@ -233,10 +233,10 @@ async fn run_counting(
     loop {
         // Neither a GET nor a JSON body is a stream, so it always clones.
         let Some(mut attempt) = request.try_clone() else {
-            return client.execute(request).await;
+            return crate::outbound::attempt(client, request).await;
         };
         *attempt.timeout_mut() = Some(policy.attempt_timeout);
-        let outcome: reqwest::Result<Response> = client.execute(attempt).await;
+        let outcome: reqwest::Result<Response> = crate::outbound::attempt(client, attempt).await;
         *attempts += 1;
         if safety == Safety::Unkeyed && !matches!(&outcome, Err(e) if e.is_connect()) {
             return outcome;

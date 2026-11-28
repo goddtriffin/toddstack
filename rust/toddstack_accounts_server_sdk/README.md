@@ -455,6 +455,8 @@ derive from it. `http` is accepted only for `127.0.0.1`, `localhost` and `::1`; 
 
 ## Added
 
+**0.9.5** (additive, nothing breaks): every HTTP attempt to the accounts service is measured with the `metrics` crate, under webserver-base's names: `http_client_request_duration_seconds`, `http_client_request_body_size_bytes` and `http_client_response_body_size_bytes`, labelled `target="accounts"`, `route` (a fixed template such as `GET /api/v1/players/{id}/friends`, `POST /oidc/token`; `OTHER` for an endpoint not listed) and `status` (`error` when no response came). Each retry attempt counts on its own; sizes are real byte counts. An app that runs webserver-base's metrics listener exports them with no setup; with no recorder they cost nothing. New dependencies: `metrics`, `http`.
+
 **0.9.3** (behaviour change, nothing breaks): retries now follow the canonical rule. Was: reads made 3 attempts (2 retries)
 after full-jitter backoff from 200 ms capped at 1 s, `Retry-After` cap 2 s, budget 6 s, 408 final, and 429 final on
 notification calls. Now: 3 retries (4 attempts), 0.5 s, 1 s, 2 s with +-25% jitter, 408 and 429 retried everywhere,

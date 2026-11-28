@@ -352,15 +352,15 @@ impl Accounts {
             ("token_type_hint", "refresh_token"),
         ];
         // Sent once: a write, like every non-GET (see `crate::retry`).
-        let response = self
+        let request: reqwest::Request = self
             .authed(
                 self.http
                     .post(format!("{}/token/revocation", self.config.issuer)),
                 &mut form,
             )
             .form(&form)
-            .send()
-            .await?;
+            .build()?;
+        let response = crate::outbound::attempt(&self.http, request).await?;
         if response.status().is_success() {
             Ok(())
         } else {
@@ -419,7 +419,7 @@ impl Accounts {
             self.http.post(format!("{}/token", self.config.issuer)),
             &mut form,
         );
-        let response = request.form(&form).send().await?;
+        let response = crate::outbound::attempt(&self.http, request.form(&form).build()?).await?;
         let status = response.status();
         if status.is_success() {
             Ok(response.json().await?)
