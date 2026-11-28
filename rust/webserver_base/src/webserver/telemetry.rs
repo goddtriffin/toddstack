@@ -251,6 +251,15 @@ fn method_label(method: &Method) -> &'static str {
     }
 }
 
+/// A byte count as a histogram sample.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a size past 2^53 bytes only loses precision inside a histogram bucket"
+)]
+pub(super) const fn byte_sample(bytes: u64) -> f64 {
+    bytes as f64
+}
+
 /// Passes a body through untouched, counting its bytes as they stream (never
 /// buffering), and records the total to a size histogram when dropped: at the
 /// end of the stream, or early if the peer disconnects or the handler stops
@@ -309,7 +318,7 @@ impl Drop for CountedBody {
             "method" => self.method,
             "route" => std::mem::take(&mut self.route)
         )
-        .record(self.bytes as f64);
+        .record(byte_sample(self.bytes));
     }
 }
 
