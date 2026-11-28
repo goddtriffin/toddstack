@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use super::telemetry::byte_sample;
+
 /// Records one outbound HTTP call:
 /// `http_client_request_duration_seconds`,
 /// `http_client_request_body_size_bytes` and
@@ -35,14 +37,14 @@ pub fn record_outbound(
             "http_client_request_body_size_bytes",
             "target" => target, "route" => route, "status" => status.clone()
         )
-        .record(bytes as f64);
+        .record(byte_sample(bytes));
     }
     if let Some(bytes) = response_bytes {
         metrics::histogram!(
             "http_client_response_body_size_bytes",
             "target" => target, "route" => route, "status" => status
         )
-        .record(bytes as f64);
+        .record(byte_sample(bytes));
     }
 }
 
