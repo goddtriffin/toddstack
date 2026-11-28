@@ -143,13 +143,10 @@ impl Keys {
     /// One logical fetch, retried on an intermittent failure (see
     /// [`crate::retry`]); the once-a-minute limit counts it once.
     async fn fetch(&self, http: &reqwest::Client) -> Result<JwkSet> {
-        Ok(
-            retry::execute(http, http.get(&self.url).build()?, &self.policy)
-                .await?
-                .error_for_status()?
-                .json()
-                .await?,
-        )
+        retry::execute(http, http.get(&self.url).build()?, &self.policy)
+            .await?
+            .error_for_status()?
+            .json()
     }
 }
 
@@ -288,7 +285,18 @@ mod tests {
         backdate(&keys, PAST_MIN_REFETCH);
         server.status.store(503, Ordering::SeqCst);
 
-        assert!(matches!(keys.get(&http, "new").await, Err(Error::Http(_))));
+        match keys.get(&http, "new").await {
+            Err(Error::Api {
+                status: 503,
+                message,
+            }) => {
+                assert!(
+                    message.contains(&server.url),
+                    "names the real URL: {message}"
+                );
+            }
+            other => panic!("expected a 503 naming the URL, got {other:?}"),
+        }
         assert!(keys.get(&http, "new").await.is_err());
         // One fetch of four attempts (a 503 is retried), and no second fetch.
         assert_eq!(5, server.hits());

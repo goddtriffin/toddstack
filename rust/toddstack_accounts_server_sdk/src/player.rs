@@ -185,13 +185,13 @@ impl Accounts {
             request = request.json(&body);
         }
         let request: reqwest::Request = request.build()?;
-        let response: reqwest::Response = if keyed {
+        let response: crate::outbound::Reply = if keyed {
             retry::execute_keyed(self.http(), request, &policy).await?
         } else {
             retry::execute(self.http(), request, &policy).await?
         };
         let status: reqwest::StatusCode = response.status();
-        let text: String = response.text().await?;
+        let text: String = response.text()?;
         if !status.is_success() {
             let parsed: Option<Value> = serde_json::from_str(&text).ok();
             let text_of = |key: &str| {

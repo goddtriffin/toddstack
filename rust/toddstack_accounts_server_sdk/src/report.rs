@@ -104,7 +104,7 @@ impl Accounts {
         if status.is_success() {
             return Ok(());
         }
-        let text: String = response.text().await?;
+        let text: String = response.text()?;
         let message: String = serde_json::from_str::<Value>(&text)
             .ok()
             .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned))

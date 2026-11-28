@@ -8,7 +8,12 @@
 
 use std::time::Instant;
 
-use reqwest::{Client, Method, Request, Response};
+use bytes::Bytes;
+use reqwest::header::HeaderMap;
+use reqwest::{Client, Method, Request, StatusCode};
+use serde::de::DeserializeOwned;
+
+use crate::Error;
 
 /// The `target` label of every call.
 const TARGET: &str = "accounts";
@@ -170,48 +175,97 @@ fn record(
     }
 }
 
+/// One answer from the accounts service, read in full inside the attempt that measured it.
+///
+/// It keeps the real request URL (a rebuilt `reqwest::Response` would not). A failed body read stays here as the
+/// body's own error, so the status and headers still drive the retry decision and the caller sees the failure
+/// only when it reads the body.
+#[derive(Debug)]
+pub(crate) struct Reply {
+    url: url::Url,
+    status: StatusCode,
+    headers: HeaderMap,
+    body: reqwest::Result<Bytes>,
+}
+
+impl Reply {
+    pub(crate) const fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    pub(crate) const fn headers(&self) -> &HeaderMap {
+        &self.headers
+    }
+
+    /// The URL that was requested.
+    pub(crate) const fn url(&self) -> &url::Url {
+        &self.url
+    }
+
+    /// The body as text; the error is the failed body read.
+    pub(crate) fn text(self) -> reqwest::Result<String> {
+        self.body
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// The body as JSON. A failed read is [`Error::Http`]; bytes that do not parse are [`Error::Api`] with the
+    /// answer's status.
+    pub(crate) fn json<T: DeserializeOwned>(self) -> crate::Result<T> {
+        let status: u16 = self.status.as_u16();
+        serde_json::from_slice(&self.body?).map_err(|e| Error::Api {
+            status,
+            message: e.to_string(),
+        })
+    }
+
+    /// A 4xx or 5xx as an error that names the real URL.
+    pub(crate) fn error_for_status(self) -> crate::Result<Self> {
+        if self.status.is_client_error() || self.status.is_server_error() {
+            return Err(Error::Api {
+                status: self.status.as_u16(),
+                message: format!("{} answered {}", self.url(), self.status),
+            });
+        }
+        Ok(self)
+    }
+}
+
 /// Sends one HTTP attempt and records it exactly once, whatever the outcome.
 ///
 /// The body is read here (every answer from the accounts service is small JSON) so the response size is the real
-/// byte count, and the caller gets an equivalent response to read. A failure to read the body counts as the
-/// attempt's one record, with its status and no response size.
-pub(crate) async fn attempt(client: &Client, request: Request) -> reqwest::Result<Response> {
+/// byte count. A failure to read the body counts as the attempt's one record, with its status and no response
+/// size, and rides in the [`Reply`] for the caller.
+pub(crate) async fn attempt(client: &Client, request: Request) -> reqwest::Result<Reply> {
     let route: &'static str = route(request.method(), request.url().path());
     let request_bytes: usize = request
         .body()
         .and_then(reqwest::Body::as_bytes)
         .map_or(0, <[u8]>::len);
     let started: Instant = Instant::now();
-    let response: Response = match client.execute(request).await {
+    let response: reqwest::Response = match client.execute(request).await {
         Ok(response) => response,
         Err(error) => {
             record(route, None, started, request_bytes, None);
             return Err(error);
         }
     };
-    let status: reqwest::StatusCode = response.status();
-    let version: reqwest::Version = response.version();
-    let headers: reqwest::header::HeaderMap = response.headers().clone();
-    match response.bytes().await {
-        Ok(body) => {
-            record(
-                route,
-                Some(status.as_u16()),
-                started,
-                request_bytes,
-                Some(body.len()),
-            );
-            let mut rebuilt: http::Response<reqwest::Body> = http::Response::new(body.into());
-            *rebuilt.status_mut() = status;
-            *rebuilt.version_mut() = version;
-            *rebuilt.headers_mut() = headers;
-            Ok(Response::from(rebuilt))
-        }
-        Err(error) => {
-            record(route, Some(status.as_u16()), started, request_bytes, None);
-            Err(error)
-        }
-    }
+    let url: url::Url = response.url().clone();
+    let status: StatusCode = response.status();
+    let headers: HeaderMap = response.headers().clone();
+    let body: reqwest::Result<Bytes> = response.bytes().await;
+    record(
+        route,
+        Some(status.as_u16()),
+        started,
+        request_bytes,
+        body.as_ref().ok().map(Bytes::len),
+    );
+    Ok(Reply {
+        url,
+        status,
+        headers,
+        body,
+    })
 }
 
 #[cfg(test)]
@@ -221,6 +275,7 @@ mod tests {
 
     use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle, PrometheusRecorder};
     use reqwest::{Client, Method};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
     use super::{attempt, route};
@@ -320,7 +375,7 @@ mod tests {
             assert_eq!(200, response.status().as_u16());
             assert_eq!(
                 "{}",
-                response.text().await.unwrap(),
+                response.text().unwrap(),
                 "the caller still reads the body"
             );
             assert_eq!(2, server.hits());
@@ -397,5 +452,169 @@ mod tests {
             !rendered.contains("response_body_size_bytes_count"),
             "no response, no size: {rendered}"
         );
+    }
+
+    /// A server whose every answer promises 10 body bytes, sends 2 and hangs up, with the given statuses in turn
+    /// (the last repeats). Returns the URL and the hit count.
+    async fn truncating(
+        statuses: Vec<u16>,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener: TcpListener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url: String = format!("http://{}/api/v1/friends", listener.local_addr().unwrap());
+        let hits: std::sync::Arc<AtomicUsize> = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = std::sync::Arc::clone(&hits);
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let n: usize = counted.fetch_add(1, Ordering::SeqCst);
+                let status: u16 = statuses[n.min(statuses.len() - 1)];
+                tokio::spawn(async move {
+                    let mut request: [u8; 4096] = [0; 4096];
+                    let _ = socket.read(&mut request).await;
+                    let reply: String = format!(
+                        "HTTP/1.1 {status} X\r\ncontent-length: 10\r\nconnection: close\r\n\r\n{{}}"
+                    );
+                    let _ = socket.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        (url, hits)
+    }
+
+    #[test]
+    fn a_body_read_failure_keeps_its_status_and_records_no_response_size() {
+        let rendered: String = exported(async {
+            let (url, _) = truncating(vec![200]).await;
+            let client: Client = Client::new();
+            let reply = attempt(&client, client.get(url).build().unwrap())
+                .await
+                .unwrap();
+            assert_eq!(200, reply.status().as_u16());
+            assert!(reply.text().is_err(), "the caller sees the failed read");
+        });
+        let expected: String = line(
+            "http_client_request_duration_seconds_count",
+            "GET /api/v1/friends",
+            "200",
+            "1",
+        );
+        assert!(
+            rendered.contains(&expected),
+            "{expected} missing: {rendered}"
+        );
+        assert!(
+            !rendered.contains("response_body_size_bytes_count"),
+            "no body, no size: {rendered}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_503_whose_body_read_fails_is_still_retried() {
+        let (url, hits) = truncating(vec![503, 503, 503, 503]).await;
+        let client: Client = Client::new();
+        let reply = crate::retry::execute(&client, client.get(url).build().unwrap(), &FAST)
+            .await
+            .unwrap();
+        assert_eq!(503, reply.status().as_u16());
+        assert!(reply.text().is_err());
+        assert_eq!(
+            4,
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            "retried on the status, as before"
+        );
+    }
+
+    #[test]
+    fn a_query_string_gets_a_templated_route_and_never_reaches_a_label() {
+        let rendered: String = exported(async {
+            let server: Scripted = Scripted::start(vec![(200, "", Duration::ZERO)]).await;
+            let client: Client = Client::new();
+            let request = client
+                .get(format!("{}?viewer=u_secret&limit=5", server.url))
+                .build()
+                .unwrap();
+            attempt(&client, request).await.unwrap();
+        });
+        let expected: String = line(
+            "http_client_request_duration_seconds_count",
+            "GET /api/v1/friends",
+            "200",
+            "1",
+        );
+        assert!(
+            rendered.contains(&expected),
+            "{expected} missing: {rendered}"
+        );
+        assert!(!rendered.contains("secret"), "{rendered}");
+    }
+
+    #[tokio::test]
+    async fn the_reply_and_its_errors_name_the_real_url() {
+        let server: Scripted = Scripted::start(vec![(500, "", Duration::ZERO)]).await;
+        let client: Client = Client::new();
+        let reply = attempt(&client, client.get(&server.url).build().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(server.url, reply.url().as_str());
+        let message: String = reply.error_for_status().unwrap_err().to_string();
+        assert!(message.contains(&server.url), "{message}");
+        assert!(!message.contains("no.url.provided"), "{message}");
+    }
+
+    #[test]
+    fn every_sdk_call_path_maps_to_a_template() {
+        // The paths `Accounts`, `Player` (under /players/{id}), the deprecated `Friends` (bare) and the OIDC calls send.
+        let scoped: [(Method, &str); 21] = [
+            (Method::GET, "/friends"),
+            (Method::GET, "/friends/relationships"),
+            (Method::GET, "/friends/requests"),
+            (Method::POST, "/friends/requests"),
+            (Method::POST, "/friends/requests/u_2/accept"),
+            (Method::POST, "/friends/requests/u_2/decline"),
+            (Method::DELETE, "/friends/requests/u_2"),
+            (Method::DELETE, "/friends/u_2"),
+            (Method::GET, "/blocks"),
+            (Method::POST, "/blocks"),
+            (Method::PUT, "/blocks/u_2"),
+            (Method::DELETE, "/blocks/u_2"),
+            (Method::POST, "/events"),
+            (Method::GET, "/inbox"),
+            (Method::POST, "/inbox/i_1/read"),
+            (Method::GET, "/mutes"),
+            (Method::PUT, "/mutes/kind-1"),
+            (Method::PUT, "/mutes/all"),
+            (Method::DELETE, "/mutes/kind-1"),
+            (Method::PUT, "/time-zone"),
+            (Method::PUT, "/me/time-zone"),
+        ];
+        let mut paths: Vec<(Method, String)> = Vec::new();
+        for (method, path) in scoped {
+            paths.push((method.clone(), format!("/api/v1/players/u_1{path}")));
+            // `Friends` has no `/time-zone`, and `Player` no `/me/time-zone`; both shapes still map.
+            paths.push((method, format!("/api/v1{path}")));
+        }
+        for (method, path) in [
+            (Method::GET, "/api/v1/players/u_1"),
+            (Method::GET, "/api/v1/profiles/u_1"),
+            (Method::GET, "/api/v1/profiles/by-username/ann"),
+            (Method::POST, "/api/v1/reports"),
+            (Method::POST, "/api/v1/devices"),
+            (Method::DELETE, "/api/v1/devices"),
+            (Method::POST, "/api/v1/notifications"),
+            (Method::POST, "/api/v1/notifications/cancel"),
+            (Method::GET, "/api/v1/notifications/n_1"),
+            (Method::POST, "/api/v1/friends-of"),
+            (Method::POST, "/oidc/token"),
+            (Method::POST, "/oidc/token/revocation"),
+            (Method::GET, "/oidc/jwks"),
+        ] {
+            paths.push((method, path.to_owned()));
+        }
+        for (method, path) in paths {
+            let found: &str = route(&method, &path);
+            assert_ne!("OTHER", found, "{method} {path}");
+            assert!(!found.contains("u_1") && !found.contains("u_2"), "{found}");
+        }
     }
 }

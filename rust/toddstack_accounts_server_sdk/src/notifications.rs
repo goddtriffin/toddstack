@@ -225,7 +225,7 @@ impl Accounts {
             request = request.json(&body);
         }
         let request: reqwest::Request = request.build()?;
-        let response: reqwest::Response = if keyed {
+        let response: crate::outbound::Reply = if keyed {
             retry::execute_keyed(self.http(), request, &RetryPolicy::KEYED_SEND).await?
         } else {
             let policy: RetryPolicy = if request.method() == reqwest::Method::GET {
@@ -236,7 +236,7 @@ impl Accounts {
             retry::execute(self.http(), request, &policy).await?
         };
         let status: reqwest::StatusCode = response.status();
-        let text: String = response.text().await?;
+        let text: String = response.text()?;
         if !status.is_success() {
             return Err(refused(status.as_u16(), &text));
         }

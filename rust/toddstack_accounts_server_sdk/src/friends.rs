@@ -201,7 +201,7 @@ pub(crate) async fn call(
     }
     let response = retry::execute(accounts.http(), request.build()?, &policy).await?;
     let status = response.status();
-    let text: String = response.text().await?;
+    let text: String = response.text()?;
     if !status.is_success() {
         let message: String = serde_json::from_str::<Value>(&text)
             .ok()
