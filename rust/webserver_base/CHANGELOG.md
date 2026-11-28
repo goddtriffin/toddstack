@@ -2,6 +2,17 @@
 
 Earlier releases are described in the git history and the README.
 
+## 0.4.5
+
+- `http_request_duration_seconds` uses the OpenTelemetry default buckets (0.005, 0.01, 0.025, 0.05, 0.075, 0.1,
+  0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10 s): 0.075, 0.75 and 7.5 are new. Metric names are unchanged.
+- New `http_request_body_size_bytes` and `http_response_body_size_bytes` (`method`, `route`; buckets 256 B to 4 MiB),
+  counted as bodies stream, never buffered. Response size is before compression.
+- New outbound-call metrics `http_client_request_duration_seconds`, `http_client_request_body_size_bytes` and
+  `http_client_response_body_size_bytes` (`target`, `route`, `status`), recorded with `OutboundCall` or
+  `record_outbound`. See the README.
+- New dependency `http-body` (already in the tree through axum), under the `webserver` feature.
+
 ## 0.4.4
 
 - `http_accept_errors_total{listener="app"}` and `{listener="metrics"}` are registered at 0 when the metrics
