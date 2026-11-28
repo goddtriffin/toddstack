@@ -58,6 +58,7 @@ mod links;
 pub mod login;
 pub mod logout;
 pub mod notifications;
+mod outbound;
 pub mod player;
 pub mod report;
 mod retry;

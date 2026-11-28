@@ -93,13 +93,13 @@ impl Accounts {
         // RFC 6749 2.3.1, as at the token endpoint: form-encode both parts.
         let encode =
             |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
-        let response = self
+        let request: reqwest::Request = self
             .http()
             .post(url)
             .basic_auth(encode(&self.config().client_id), Some(encode(secret)))
             .json(report)
-            .send()
-            .await?;
+            .build()?;
+        let response = crate::outbound::attempt(self.http(), request).await?;
         let status = response.status();
         if status.is_success() {
             return Ok(());
