@@ -29,7 +29,9 @@ use std::hash::BuildHasher;
 use std::time::{Duration, Instant};
 
 use reqwest::header::RETRY_AFTER;
-use reqwest::{Client, Method, Request, Response};
+use reqwest::{Client, Method, Request};
+
+use crate::outbound::Reply;
 
 /// How hard to try before giving up.
 #[derive(Clone, Copy, Debug)]
@@ -123,7 +125,7 @@ impl RetryPolicy {
 
     /// How long to wait before retrying after `retry` failed attempts, or
     /// `None` when the outcome is final.
-    fn delay(&self, retry: u32, outcome: &reqwest::Result<Response>) -> Option<Duration> {
+    fn delay(&self, retry: u32, outcome: &reqwest::Result<Reply>) -> Option<Duration> {
         if retry > self.max_retries.min(MAX_RETRIES) {
             return None;
         }
@@ -153,7 +155,7 @@ const fn is_retryable_status(status: u16) -> bool {
 
 /// `Retry-After` in delta-seconds. The HTTP-date form falls back to backoff:
 /// the accounts service does not send it.
-fn retry_after(response: &Response) -> Option<Duration> {
+fn retry_after(response: &Reply) -> Option<Duration> {
     response
         .headers()
         .get(RETRY_AFTER)?
@@ -191,7 +193,7 @@ pub(crate) async fn execute(
     client: &Client,
     request: Request,
     policy: &RetryPolicy,
-) -> reqwest::Result<Response> {
+) -> reqwest::Result<Reply> {
     let safety: Safety = if request.method() == Method::GET {
         Safety::Read
     } else {
@@ -207,7 +209,7 @@ pub(crate) async fn execute_keyed(
     client: &Client,
     request: Request,
     policy: &RetryPolicy,
-) -> reqwest::Result<Response> {
+) -> reqwest::Result<Reply> {
     run(client, request, policy, Safety::Keyed).await
 }
 
@@ -216,7 +218,7 @@ async fn run(
     request: Request,
     policy: &RetryPolicy,
     safety: Safety,
-) -> reqwest::Result<Response> {
+) -> reqwest::Result<Reply> {
     run_counting(client, request, policy, safety, &mut 0).await
 }
 
@@ -227,7 +229,7 @@ async fn run_counting(
     policy: &RetryPolicy,
     safety: Safety,
     attempts: &mut u32,
-) -> reqwest::Result<Response> {
+) -> reqwest::Result<Reply> {
     let started: Instant = Instant::now();
     let mut retry: u32 = 1;
     loop {
@@ -236,7 +238,7 @@ async fn run_counting(
             return crate::outbound::attempt(client, request).await;
         };
         *attempt.timeout_mut() = Some(policy.attempt_timeout);
-        let outcome: reqwest::Result<Response> = crate::outbound::attempt(client, attempt).await;
+        let outcome: reqwest::Result<Reply> = crate::outbound::attempt(client, attempt).await;
         *attempts += 1;
         if safety == Safety::Unkeyed && !matches!(&outcome, Err(e) if e.is_connect()) {
             return outcome;

@@ -366,7 +366,7 @@ impl Accounts {
         } else {
             Err(Error::Api {
                 status: response.status().as_u16(),
-                message: response.text().await.unwrap_or_default(),
+                message: response.text().unwrap_or_default(),
             })
         }
     }
@@ -422,9 +422,9 @@ impl Accounts {
         let response = crate::outbound::attempt(&self.http, request.form(&form).build()?).await?;
         let status = response.status();
         if status.is_success() {
-            Ok(response.json().await?)
+            response.json()
         } else {
-            let error: OAuthError = response.json().await.unwrap_or(OAuthError {
+            let error: OAuthError = response.json().unwrap_or(OAuthError {
                 error: format!("http_{}", status.as_u16()),
                 error_description: None,
             });
