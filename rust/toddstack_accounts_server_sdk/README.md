@@ -234,7 +234,7 @@ is stored (the config needs its client secret, and the player's `friends` scope 
 (`FriendsAuth::access_token`, forwarded with `Friends`) still works but is deprecated.
 
 ```toml
-toddstack-accounts-server-sdk = { version = "0.9.3", features = ["axum"] }
+toddstack-accounts-server-sdk = { version = "0.10", features = ["axum"] }
 ```
 
 ```rust
@@ -455,7 +455,7 @@ derive from it. `http` is accepted only for `127.0.0.1`, `localhost` and `::1`; 
 
 ## Added
 
-**0.9.5** (adds metrics): every HTTP attempt to the accounts service is recorded as webserver-base's `http_client_request_duration_seconds`, `http_client_request_body_size_bytes` and `http_client_response_body_size_bytes` (`target="accounts"`, templated `route`, `status`). Retries are unchanged. Two errors change: unparseable JSON is `Error::Api` (was `Http`), and a failed JWKS fetch is `Error::Api` naming the URL. New dependencies: `metrics`, `bytes`.
+**0.10.0** (adds metrics; breaking: a JSON parse failure and a failed JWKS fetch are now `Error::Api`, not `Error::Http`, for callers that match on them): every HTTP attempt to the accounts service is recorded as webserver-base's `http_client_request_duration_seconds`, `http_client_request_body_size_bytes` and `http_client_response_body_size_bytes` (`target="accounts"`, templated `route`, `status`). Retries are unchanged. Two errors change: unparseable JSON is `Error::Api` (was `Http`), and a failed JWKS fetch is `Error::Api` naming the URL. New dependencies: `metrics`, `bytes`.
 
 **0.9.3** (behaviour change, nothing breaks): retries now follow the canonical rule. Was: reads made 3 attempts (2 retries)
 after full-jitter backoff from 200 ms capped at 1 s, `Retry-After` cap 2 s, budget 6 s, 408 final, and 429 final on
