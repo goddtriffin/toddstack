@@ -2,7 +2,7 @@
 
 One line per gotcha, newest last, max 60 lines.
 
-- `make test` builds the template site first (`assets`), then runs Rust and Deno suites; it takes minutes, so run it through `stokehold`.
+- `make test` builds the template site first (`assets`), then runs Rust and Deno suites; it takes minutes, so run it through `admit`.
 - `make test` runs `npx -y` for the npm build check, so the verify sandbox needs the npm registry in its egress list.
 - `make lint` runs `cargo fmt` and `deno fmt`, which rewrite files; commit what they change.
 - `assets/**` must stay in `rust/Cargo.toml`'s `include` list, or the crate compiles locally and fails for consumers.

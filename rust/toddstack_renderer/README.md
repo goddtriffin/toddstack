@@ -175,11 +175,11 @@ readback) p50 and max over `--frames N` (default 30), writes `out/<demo>-<backen
 
 ```sh
 cd rust
-stokehold cargo run --release -p toddstack-renderer --example demo -- all          # board chart grid images paths texture quantize parity
-stokehold cargo run --release -p toddstack-renderer --example demo -- board --backend vulkan --frames 100
-stokehold cargo run --release -p toddstack-renderer --example demo -- parity paths images texture   # several, in order
-WGPU_BACKEND=dx12 stokehold cargo run --release -p toddstack-renderer --example demo -- parity
-stokehold cargo test --release -p toddstack-renderer -- --nocapture                 # parity + batch + kernel tests
+admit cargo run --release -p toddstack-renderer --example demo -- all          # board chart grid images paths texture quantize parity
+admit cargo run --release -p toddstack-renderer --example demo -- board --backend vulkan --frames 100
+admit cargo run --release -p toddstack-renderer --example demo -- parity paths images texture   # several, in order
+WGPU_BACKEND=dx12 admit cargo run --release -p toddstack-renderer --example demo -- parity
+admit cargo test --release -p toddstack-renderer -- --nocapture                 # parity + batch + kernel tests
 ```
 
 - `--backend` (or `WGPU_BACKEND`; the flag wins) is `vulkan`, `dx12`, `metal`, `gl` or `cpu`; an unknown name exits 2.

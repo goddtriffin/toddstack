@@ -18,7 +18,7 @@ published on its own and documented in its own README.
 | `toddstack-renderer` | Rust | not yet published (0.1.0 is ready; Todd publishes) | [`rust/toddstack_renderer/README.md`](rust/toddstack_renderer/README.md) |
 | `template-web-server` | Rust | not published; Docker image for several sites | [`rust/template_web_server/`](rust/template_web_server/) |
 
-stokehold moved to https://github.com/goddtriffin/stokehold
+admit moved to https://github.com/goddtriffin/admit
 
 ## Layout
 
