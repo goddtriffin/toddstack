@@ -208,7 +208,8 @@ impl Event {
 
     /// The friend requests a friendship settles, for [`EventKind::FriendshipCreated`]
     /// (`data.requests`): both when the request was mutual, none when no request was
-    /// pending. Empty when the event carries no such field.
+    /// pending. Empty when the event carries no such field. An entry missing `from_sub`
+    /// or `to_sub` (or with one that is not a string) is skipped, not an error.
     #[must_use]
     pub fn settled_requests(&self) -> Vec<SettledRequest<'_>> {
         self.data
@@ -423,7 +424,7 @@ mod tests {
             verified(body).settled_requests()
         );
         let old: &str = r#"{"id":"e7","type":"friendship.created","created_at":1700000000,"data":{"sub":"u1","friend_sub":"u2"}}"#;
-        assert!(verified(old).settled_requests().is_empty());
+        assert_eq!(verified(old).settled_requests(), Vec::new());
     }
 
     #[test]
