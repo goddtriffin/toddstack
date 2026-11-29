@@ -99,10 +99,12 @@ match event.kind {
     EventKind::UserUpdated => { /* refresh cached username / picture */ }
     EventKind::UserSignedOut | EventKind::UserSuspended | EventKind::GrantRevoked => { /* end event.sub()'s sessions */ }
     EventKind::SessionSignedOut => { /* drop every local session of event.sub() with sid == event.sid() */ }
-    EventKind::FriendshipCreated => { /* event.sub() and event.friend_sub() are now friends */ }
+    EventKind::FriendshipCreated => { /* event.sub() and event.friend_sub() are now friends;
+        event.settled_requests() lists the requests this settles (both when mutual) with their via_client */ }
     EventKind::FriendshipRemoved => { /* drop friend-only state between them */ }
     EventKind::FriendRequestCreated | EventKind::FriendRequestCancelled | EventKind::FriendRequestDeclined => {
-        /* event.from_sub() asked event.to_sub(), took it back, or was turned down: refresh friend buttons */
+        /* event.from_sub() asked event.to_sub(), took it back, or was turned down: refresh friend buttons;
+           on Created, event.via_client() is the client that made the request (None: Account Center or a token) */
     }
     _ => {} // EventKind::Other(type) for types newer than this crate
 }
@@ -454,6 +456,8 @@ derive from it. `http` is accepted only for `127.0.0.1`, `localhost` and `::1`; 
 **Issuer match:** the issuer must exactly match the local server's `ACCOUNTS_BASE_URL`. If you run accounts on `http://localhost:8790` (needed for passkeys), use `toddgriffin_at("http://localhost:8790", ..)`, not the `127.0.0.1` default.
 
 ## Added
+
+**0.10.1** (adds two accessors, nothing breaks): `Event::via_client()` (`friend_request.created`: the client id that made the request, or `None`) and `Event::settled_requests()` (`friendship.created`: the requests it settles, as `SettledRequest { from_sub, to_sub, via_client }`; both when mutual, empty when none was pending or the service is older).
 
 **0.10.0** (adds metrics; breaking: a JSON parse failure and a failed JWKS fetch are now `Error::Api`, not `Error::Http`, for callers that match on them): every HTTP attempt to the accounts service is recorded as webserver-base's `http_client_request_duration_seconds`, `http_client_request_body_size_bytes` and `http_client_response_body_size_bytes` (`target="accounts"`, templated `route`, `status`). Retries are unchanged. Two errors change: unparseable JSON is `Error::Api` (was `Http`), and a failed JWKS fetch is `Error::Api` naming the URL. New dependencies: `metrics`, `bytes`.
 

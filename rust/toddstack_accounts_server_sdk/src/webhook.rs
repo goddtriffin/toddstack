@@ -136,8 +136,19 @@ pub struct Event {
     pub kind: EventKind,
     pub created_at: i64,
     /// Always has `sub`; `session.signed_out` adds `sid`; `user.updated` adds the fields that changed (and `visibility`, `review` or `normal`), and the
-    /// friendship events add `friend_sub`, and the friend request events add `from_sub` and `to_sub`.
+    /// friendship events add `friend_sub`, and the friend request events add `from_sub` and `to_sub` (`friend_request.created` also `via_client`; `friendship.created` also `requests`).
     pub data: Value,
+}
+
+/// A friend request that a `friendship.created` settles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SettledRequest<'a> {
+    /// Who sent the request.
+    pub from_sub: &'a str,
+    /// Who it was sent to.
+    pub to_sub: &'a str,
+    /// The client id that made the request, if any.
+    pub via_client: Option<&'a str>,
 }
 
 impl Event {
@@ -185,6 +196,35 @@ impl Event {
             .get("families")
             .and_then(Value::as_array)
             .map_or_default(|list| list.iter().filter_map(Value::as_str).collect())
+    }
+
+    /// The client id that made the request, for [`EventKind::FriendRequestCreated`]
+    /// (`data.via_client`). `None` when it was made without a client (Account
+    /// Center or a person's own token), or when the event carries no such field.
+    #[must_use]
+    pub fn via_client(&self) -> Option<&str> {
+        self.data.get("via_client").and_then(Value::as_str)
+    }
+
+    /// The friend requests a friendship settles, for [`EventKind::FriendshipCreated`]
+    /// (`data.requests`): both when the request was mutual, none when no request was
+    /// pending. Empty when the event carries no such field.
+    #[must_use]
+    pub fn settled_requests(&self) -> Vec<SettledRequest<'_>> {
+        self.data
+            .get("requests")
+            .and_then(Value::as_array)
+            .map_or_default(|list| {
+                list.iter()
+                    .filter_map(|r| {
+                        Some(SettledRequest {
+                            from_sub: r.get("from_sub")?.as_str()?,
+                            to_sub: r.get("to_sub")?.as_str()?,
+                            via_client: r.get("via_client").and_then(Value::as_str),
+                        })
+                    })
+                    .collect()
+            })
     }
 
     /// Who the request was sent to, for the `friend_request.*` events.
@@ -354,6 +394,36 @@ mod tests {
             assert_eq!(Some("u2"), event.to_sub());
             assert_eq!(None, event.friend_sub());
         }
+    }
+
+    #[test]
+    fn friend_request_created_names_its_client() {
+        let body: &str = r#"{"id":"e5","type":"friend_request.created","created_at":1700000000,"data":{"sub":"u2","from_sub":"u1","to_sub":"u2","via_client":"bdg"}}"#;
+        assert_eq!(Some("bdg"), verified(body).via_client());
+        let body: &str = r#"{"id":"e5","type":"friend_request.created","created_at":1700000000,"data":{"sub":"u2","from_sub":"u1","to_sub":"u2","via_client":null}}"#;
+        assert_eq!(None, verified(body).via_client());
+    }
+
+    #[test]
+    fn friendship_created_lists_the_requests_it_settles() {
+        let body: &str = r#"{"id":"e6","type":"friendship.created","created_at":1700000000,"data":{"sub":"u1","friend_sub":"u2","requests":[{"from_sub":"u1","to_sub":"u2","via_client":"bdg"},{"from_sub":"u2","to_sub":"u1","via_client":null}]}}"#;
+        assert_eq!(
+            vec![
+                SettledRequest {
+                    from_sub: "u1",
+                    to_sub: "u2",
+                    via_client: Some("bdg")
+                },
+                SettledRequest {
+                    from_sub: "u2",
+                    to_sub: "u1",
+                    via_client: None
+                },
+            ],
+            verified(body).settled_requests()
+        );
+        let old: &str = r#"{"id":"e7","type":"friendship.created","created_at":1700000000,"data":{"sub":"u1","friend_sub":"u2"}}"#;
+        assert!(verified(old).settled_requests().is_empty());
     }
 
     #[test]
