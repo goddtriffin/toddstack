@@ -93,6 +93,9 @@ where
     pub environment: Environment,
     /// Original asset path to content-hashed path.
     pub cache_buster: &'a BTreeMap<String, String>,
+    /// The request's CSP nonce, as `{{nonce}}`: write `nonce="{{nonce}}"` on every script the
+    /// page trusts. Empty when no Content-Security-Policy uses `{nonce}`.
+    pub nonce: String,
     pub app: A,
 }
 
@@ -174,8 +177,16 @@ where
 
             environment,
             cache_buster,
+            nonce: String::new(),
             app,
         })
+    }
+
+    /// Sets `{{nonce}}`.
+    #[must_use]
+    pub fn with_nonce(mut self, nonce: String) -> Self {
+        self.nonce = nonce;
+        self
     }
 }
 

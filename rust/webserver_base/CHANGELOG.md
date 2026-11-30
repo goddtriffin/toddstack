@@ -6,7 +6,9 @@ Earlier releases are described in the git history and the README.
 
 - New `WebServer::security_headers(SecurityHeaders)`: `nosniff`, `Referrer-Policy`, `Permissions-Policy`, and on HTML
   `frame-ancestors` plus `X-Frame-Options`; optional `ContentSecurityPolicy` (report-only or enforced) with a
-  per-response nonce added to every `<script>` tag. Off unless called. See the README.
+  per-request nonce, exposed to every template as `{{nonce}}` and written on the layout's own scripts. The layer
+  sets headers only. Off unless called. See the README.
+- `TemplateData` gains a `nonce` field (`{{nonce}}`, empty without a policy that uses it).
 - New dependency `uuid` (already in the tree), under the `webserver` feature.
 
 ## 0.4.5

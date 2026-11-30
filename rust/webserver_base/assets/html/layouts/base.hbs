@@ -97,14 +97,14 @@
       one, because Google requires WebSite/Organization markup to live on the
       site root. }}
   {{#if jsonld}}
-  <script type="application/ld+json">{{{jsonld}}}</script>
+  <script type="application/ld+json" nonce="{{@root.nonce}}">{{{jsonld}}}</script>
   {{/if}}
 
   {{! Theme resolution, before first paint, so the page never flashes the wrong
       theme. An explicit choice is stamped; an OS preference is deliberately NOT
       stamped, so the stylesheet's media queries stay reactive and follow the OS
       when it changes mid-session. }}
-  <script>{{{theme_script}}}</script>
+  <script nonce="{{@root.nonce}}">{{{theme_script}}}</script>
 
   {{! Resource hints for every distinct cross-origin host referenced below,
       derived from the stylesheet and script lists rather than configured. }}
@@ -115,8 +115,8 @@
   {{#if analytics}}
   {{! Privacy-friendly analytics, proxied through this origin so it is
       indistinguishable from the site's own assets. }}
-  <script defer src="{{analytics.script_path}}"></script>
-  <script>
+  <script defer nonce="{{@root.nonce}}" src="{{analytics.script_path}}"></script>
+  <script nonce="{{@root.nonce}}">
     window.plausible = window.plausible || function () { (plausible.q = plausible.q || []).push(arguments) };
     plausible.init = plausible.init || function (i) { plausible.o = i || {} };
     plausible.init({ endpoint: "{{analytics.event_path}}" });
@@ -139,8 +139,8 @@
       page load: `{ name, op, start, end, attributes }`, with `start` and `end`
       in `performance.now()` milliseconds. It does nothing when tracing is off,
       or once the page load's trace has ended. }}
-  <script defer src="{{sentry_browser.script_path}}" crossorigin="anonymous"></script>
-  <script type="module">
+  <script defer nonce="{{@root.nonce}}" src="{{sentry_browser.script_path}}" crossorigin="anonymous"></script>
+  <script type="module" nonce="{{@root.nonce}}">
     {{! A blocked or failed bundle leaves `Sentry` undefined: the helper must
         still exist, so a page script can call it unconditionally. }}
     window.webserverBase = { span: function () {} };
@@ -195,9 +195,9 @@
   {{! Scripts }}
   {{#each scripts}}
   {{#if (has_key ../cache_buster this)}}
-  <script type="module" src="/{{lookup ../cache_buster this}}"></script>
+  <script type="module" nonce="{{@root.nonce}}" src="/{{lookup ../cache_buster this}}"></script>
   {{else}}
-  <script type="module" src="{{this}}"></script>
+  <script type="module" nonce="{{@root.nonce}}" src="{{this}}"></script>
   {{/if}}
   {{/each}}
 </body>

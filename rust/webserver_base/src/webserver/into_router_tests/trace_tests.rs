@@ -354,10 +354,10 @@ async fn the_page_script_order_puts_the_bundle_before_the_init_module() {
     let body: String = page_at("trace-browser-order", None).await;
 
     let bundle: usize = body
-        .find("<script defer src=\"/script/fixture-")
+        .find("<script defer nonce=\"\" src=\"/script/fixture-")
         .expect("the bundle tag");
     let init: usize = body
-        .find("<script type=\"module\">")
+        .find("<script type=\"module\" nonce=\"\">")
         .expect("the init module");
     assert!(bundle < init, "{body}");
 }

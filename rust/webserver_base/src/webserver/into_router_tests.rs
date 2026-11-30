@@ -712,7 +712,8 @@ fn analytics_router(name: &str, environment: Environment, analytics: AnalyticsCo
 fn analytics_script_path(body: &str) -> Option<String> {
     let stub: usize = body.find("window.plausible")?;
     let before: &str = &body[..stub];
-    let start: usize = before.rfind("<script defer src=\"")? + "<script defer src=\"".len();
+    let tag: usize = before.rfind("<script defer")?;
+    let start: usize = tag + before[tag..].find("src=\"")? + "src=\"".len();
     let end: usize = start + before[start..].find('"')?;
     Some(before[start..end].to_string())
 }
@@ -793,4 +794,46 @@ async fn an_unset_or_empty_id_renders_no_analytics_in_production() {
             request(&router, Method::POST, &event_path).await.status()
         );
     }
+}
+
+#[tokio::test]
+async fn every_layout_script_carries_the_policy_nonce_and_an_injected_one_does_not() {
+    use crate::webserver::{ContentSecurityPolicy, CspMode, SecurityHeaders};
+
+    let root: PathBuf = built_site("security-nonce");
+    let policy: ContentSecurityPolicy = ContentSecurityPolicy::new(CspMode::Enforce)
+        .directive("script-src", "'self' 'nonce-{nonce}'");
+    let router: Router = WebServer::new("127.0.0.1", 0, Environment::Production)
+        .root_dir(&root)
+        .frontend(frontend_with_analytics(
+            analytics_home(),
+            AnalyticsConfig::new("pa-fixture"),
+        ))
+        .security_headers(SecurityHeaders::new().content_security_policy(policy))
+        .into_router(Shutdown::manual())
+        .expect("the built site boots");
+
+    let response: Response = get(&router, "/").await;
+    let csp: String = response
+        .headers()
+        .get_all("content-security-policy")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.contains("nonce-"))
+        .expect("a nonce policy")
+        .to_owned();
+    let nonce: String = csp
+        .split("'nonce-")
+        .nth(1)
+        .and_then(|rest: &str| rest.split('\'').next())
+        .expect("the nonce")
+        .to_owned();
+    let body: String = text(response).await;
+    let scripts: usize = body.matches("<script").count();
+    assert!(scripts >= 2, "{body}");
+    assert_eq!(
+        scripts,
+        body.matches(&format!("nonce=\"{nonce}\"")).count(),
+        "{body}"
+    );
 }

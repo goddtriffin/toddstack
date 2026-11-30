@@ -3,29 +3,39 @@
 //! Every response gets `X-Content-Type-Options`, `Referrer-Policy` and `Permissions-Policy`.
 //! An HTML response also gets `frame-ancestors` (enforced, in its own policy header, because a
 //! report-only policy ignores that directive), `X-Frame-Options`, and the optional
-//! [`ContentSecurityPolicy`]. The layer sits inside compression so it can add a per-response nonce
-//! to the page's `<script>` tags before the body is encoded.
+//! [`ContentSecurityPolicy`]. The layer only sets headers; it never rewrites a body. A policy that
+//! uses `{nonce}` gets a fresh nonce per request, which the layer hands to rendering as
+//! `{{nonce}}` (see [`current_nonce`]); a template writes `nonce="{{nonce}}"` on each script it
+//! trusts, so a script injected without it is blocked.
 
 use std::sync::Arc;
 
-use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::header::{self, HeaderName, HeaderValue};
 use axum::middleware::Next;
 use axum::response::Response;
 use uuid::Uuid;
 
-use super::error::WebServerError;
+tokio::task_local! {
+    /// The nonce of the request being served, set by the layer for the handler's whole run.
+    static NONCE: Arc<str>;
+}
+
+/// The current request's CSP nonce, for a template's `{{nonce}}`; empty when the request has none
+/// (no policy uses `{nonce}`, or the call is off the request's task, such as a spawned one).
+#[must_use]
+pub fn current_nonce() -> String {
+    NONCE
+        .try_with(|nonce: &Arc<str>| nonce.to_string())
+        .unwrap_or_default()
+}
 
 /// The placeholder in a [`ContentSecurityPolicy`] directive that becomes the response's nonce.
 pub const NONCE_PLACEHOLDER: &str = "{nonce}";
 
-/// A page larger than this is not rewritten: the response is an error rather than half a page.
-const MAX_HTML_BYTES: usize = 16 * 1024 * 1024;
-
 const DEFAULT_REFERRER_POLICY: &str = "strict-origin-when-cross-origin";
 const DEFAULT_PERMISSIONS_POLICY: &str =
-    "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()";
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
 const DEFAULT_FRAME_ANCESTORS: &str = "'none'";
 
 /// Whether a violation blocks the load or is only reported.
@@ -39,8 +49,9 @@ pub enum CspMode {
 
 /// A Content-Security-Policy, built from directives.
 ///
-/// A directive value containing [`NONCE_PLACEHOLDER`] gets this response's nonce, and every
-/// `<script>` tag of the page gets the same nonce attribute. Do not list `frame-ancestors` here:
+/// A directive value containing [`NONCE_PLACEHOLDER`] gets this response's nonce. Templates read
+/// the same value as `{{nonce}}` and write it on their own scripts; the layer does not touch the
+/// body. Do not list `frame-ancestors` here:
 /// use [`SecurityHeaders::frame_ancestors`].
 #[derive(Clone, Debug)]
 pub struct ContentSecurityPolicy {
@@ -157,42 +168,39 @@ impl SecurityHeaders {
         self
     }
 
-    pub(super) fn build(self) -> Result<Arc<Built>, WebServerError> {
-        let value = |name: &'static str, text: &str| -> Result<HeaderValue, WebServerError> {
-            HeaderValue::from_str(text).map_err(|_| WebServerError::SecurityHeader {
-                name,
-                value: text.to_owned(),
-            })
-        };
+    pub(super) fn build(self) -> Arc<Built> {
         let frame_options: Option<HeaderValue> = match self.frame_ancestors.trim() {
             "'none'" => Some(HeaderValue::from_static("DENY")),
             "'self'" => Some(HeaderValue::from_static("SAMEORIGIN")),
             _ => None,
         };
-        let csp: Option<(HeaderName, String, bool)> = self
-            .csp
-            .as_ref()
-            .map(|policy| (policy.header_name(), policy.template(), policy.uses_nonce()));
-        if let Some((_, template, _)) = &csp {
-            value(
-                "Content-Security-Policy",
-                &template.replace(NONCE_PLACEHOLDER, "x"),
-            )?;
-        }
-        Ok(Arc::new(Built {
-            referrer_policy: value("Referrer-Policy", &self.referrer_policy)?,
-            permissions_policy: value("Permissions-Policy", &self.permissions_policy)?,
-            frame_policy: value(
-                "Content-Security-Policy",
-                &format!("frame-ancestors {}", self.frame_ancestors),
-            )?,
+        let csp: Option<(HeaderName, String, bool)> = self.csp.as_ref().map(|policy| {
+            (
+                policy.header_name(),
+                clean(&policy.template()),
+                policy.uses_nonce(),
+            )
+        });
+        Arc::new(Built {
+            referrer_policy: value(&self.referrer_policy),
+            permissions_policy: value(&self.permissions_policy),
+            frame_policy: value(&format!("frame-ancestors {}", self.frame_ancestors)),
             frame_options,
             csp,
-        }))
+        })
     }
 }
 
-/// [`SecurityHeaders`] with every value validated once, at boot.
+/// `text` without control characters, which no header value can carry.
+fn clean(text: &str) -> String {
+    text.chars().filter(|c: &char| !c.is_control()).collect()
+}
+
+fn value(text: &str) -> HeaderValue {
+    HeaderValue::from_str(&clean(text)).unwrap_or_else(|_| HeaderValue::from_static(""))
+}
+
+/// [`SecurityHeaders`] with every value turned into a header value once, at boot.
 pub(super) struct Built {
     referrer_policy: HeaderValue,
     permissions_policy: HeaderValue,
@@ -205,21 +213,27 @@ const X_FRAME_OPTIONS: HeaderName = HeaderName::from_static("x-frame-options");
 const PERMISSIONS_POLICY: HeaderName = HeaderName::from_static("permissions-policy");
 
 /// `router` with the security layer, when configured.
-pub(super) fn apply(
-    router: axum::Router,
-    security: Option<SecurityHeaders>,
-) -> Result<axum::Router, WebServerError> {
+pub(super) fn apply(router: axum::Router, security: Option<SecurityHeaders>) -> axum::Router {
     let Some(security) = security else {
-        return Ok(router);
+        return router;
     };
-    Ok(router.layer(axum::middleware::from_fn_with_state(
-        security.build()?,
+    router.layer(axum::middleware::from_fn_with_state(
+        security.build(),
         layer,
-    )))
+    ))
 }
 
 async fn layer(State(built): State<Arc<Built>>, request: Request, next: Next) -> Response {
-    let mut response: Response = next.run(request).await;
+    let uses_nonce: bool = built.csp.as_ref().is_some_and(|(_, _, uses)| *uses);
+    let (nonce, mut response): (Option<String>, Response) = if uses_nonce {
+        let nonce: String = Uuid::new_v4().simple().to_string();
+        let response: Response = NONCE
+            .scope(Arc::from(nonce.as_str()), next.run(request))
+            .await;
+        (Some(nonce), response)
+    } else {
+        (None, next.run(request).await)
+    };
     let headers = response.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -244,82 +258,23 @@ async fn layer(State(built): State<Arc<Built>>, request: Request, next: Next) ->
     if let Some(options) = &built.frame_options {
         headers.insert(X_FRAME_OPTIONS, options.clone());
     }
-    let Some((name, template, uses_nonce)) = &built.csp else {
+    let Some((name, template, _)) = &built.csp else {
         return response;
     };
-    if !uses_nonce {
-        if let Ok(value) = HeaderValue::from_str(template) {
-            response.headers_mut().append(name.clone(), value);
-        }
-        return response;
+    let policy: String = nonce.as_deref().map_or_else(
+        || template.clone(),
+        |nonce: &str| template.replace(NONCE_PLACEHOLDER, nonce),
+    );
+    if let Ok(value) = HeaderValue::from_str(&policy) {
+        response.headers_mut().append(name.clone(), value);
     }
-    // An encoded body cannot be rewritten; the layer sits inside compression, so only an
-    // upstream's own pre-encoded HTML reaches here encoded, and it is left unprotected.
-    if response.headers().contains_key(header::CONTENT_ENCODING) {
-        return response;
-    }
-    let nonce: String = Uuid::new_v4().simple().to_string();
-    let Ok(value) = HeaderValue::from_str(&template.replace(NONCE_PLACEHOLDER, &nonce)) else {
-        return response;
-    };
-    let (mut parts, body) = response.into_parts();
-    let Ok(bytes) = axum::body::to_bytes(body, MAX_HTML_BYTES).await else {
-        parts.status = axum::http::StatusCode::INTERNAL_SERVER_ERROR;
-        parts.headers.remove(header::CONTENT_LENGTH);
-        return Response::from_parts(parts, Body::empty());
-    };
-    let rewritten: Vec<u8> = match std::str::from_utf8(&bytes) {
-        Ok(html) => add_nonce(html, &nonce).into_bytes(),
-        Err(_) => bytes.to_vec(),
-    };
-    parts.headers.append(name.clone(), value);
-    parts.headers.remove(header::CONTENT_LENGTH);
-    parts
-        .headers
-        .insert(header::CONTENT_LENGTH, HeaderValue::from(rewritten.len()));
-    Response::from_parts(parts, Body::from(rewritten))
-}
-
-/// `html` with ` nonce="…"` added to every `<script>` tag lacking one. A script's body is skipped,
-/// so a `<script` inside a string literal is not touched.
-fn add_nonce(html: &str, nonce: &str) -> String {
-    let lower: String = html.to_ascii_lowercase();
-    let mut out: String = String::with_capacity(html.len() + 256);
-    let mut cursor: usize = 0;
-    while let Some(found) = lower[cursor..].find("<script") {
-        let tag: usize = cursor + found;
-        let name_end: usize = tag + "<script".len();
-        let next: Option<u8> = lower.as_bytes().get(name_end).copied();
-        if !matches!(
-            next,
-            Some(b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
-        ) {
-            out.push_str(&html[cursor..name_end]);
-            cursor = name_end;
-            continue;
-        }
-        let tag_end: usize = lower[name_end..]
-            .find('>')
-            .map_or(lower.len(), |i| name_end + i);
-        out.push_str(&html[cursor..name_end]);
-        if !lower[name_end..tag_end].contains("nonce=") {
-            out.push_str(" nonce=\"");
-            out.push_str(nonce);
-            out.push('"');
-        }
-        let body_end: usize = lower[tag_end..]
-            .find("</script")
-            .map_or(lower.len(), |i| tag_end + i);
-        out.push_str(&html[name_end..body_end]);
-        cursor = body_end;
-    }
-    out.push_str(&html[cursor..]);
-    out
+    response
 }
 
 #[cfg(test)]
 mod tests {
     use axum::Router;
+    use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use axum::middleware::from_fn_with_state;
     use axum::response::Html;
@@ -328,18 +283,19 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn every_script_tag_gets_the_nonce_and_its_body_is_left_alone() {
-        let html: &str = "<head><script>var s = \"<script>\";</script><SCRIPT type=\"module\">a</SCRIPT><script defer src=\"/a.js\"></script><scripts></scripts><script nonce=\"keep\"></script></head>";
-        let expected: &str = "<head><script nonce=\"N\">var s = \"<script>\";</script><SCRIPT nonce=\"N\" type=\"module\">a</SCRIPT><script nonce=\"N\" defer src=\"/a.js\"></script><scripts></scripts><script nonce=\"keep\"></script></head>";
-        assert_eq!(expected, add_nonce(html, "N"));
-    }
-
     fn app(headers: SecurityHeaders) -> Router {
         Router::new()
-            .route("/", get(|| async { Html("<script>1</script>") }))
+            .route(
+                "/",
+                get(|| async {
+                    Html(format!(
+                        "<script nonce=\"{}\">1</script><script>injected</script>",
+                        current_nonce()
+                    ))
+                }),
+            )
             .route("/api", get(|| async { "{}" }))
-            .layer(from_fn_with_state(headers.build().expect("valid"), layer))
+            .layer(from_fn_with_state(headers.build(), layer))
     }
 
     async fn get_path(app: &Router, path: &str) -> Response {
@@ -390,15 +346,12 @@ mod tests {
             .expect("the nonce is in the policy")
             .to_owned();
         assert_eq!(32, nonce.len());
-        let length: usize = header_of(&response, "content-length")[0]
-            .parse()
-            .expect("a length");
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .expect("body");
-        assert_eq!(length, body.len());
+        // The layer never rewrites the body: a script a template injected stays without a nonce.
         assert_eq!(
-            format!("<script nonce=\"{nonce}\">1</script>"),
+            format!("<script nonce=\"{nonce}\">1</script><script>injected</script>"),
             String::from_utf8_lossy(&body)
         );
     }
@@ -431,8 +384,15 @@ mod tests {
     }
 
     #[test]
-    fn an_invalid_header_value_fails_the_boot() {
-        let result = SecurityHeaders::new().referrer_policy("bad\nvalue").build();
-        assert!(matches!(result, Err(WebServerError::SecurityHeader { .. })));
+    fn control_characters_are_removed_from_a_header_value() {
+        let built = SecurityHeaders::new()
+            .referrer_policy("no-ref\nerrer")
+            .build();
+        assert_eq!("no-referrer", built.referrer_policy);
+    }
+
+    #[test]
+    fn the_default_permissions_policy_has_no_interest_cohort() {
+        assert!(!DEFAULT_PERMISSIONS_POLICY.contains("interest-cohort"));
     }
 }

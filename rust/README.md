@@ -269,11 +269,12 @@ a report-only policy ignores that directive) and `X-Frame-Options: DENY`. Change
 `permissions_policy` and `frame_ancestors`; an invalid value fails the boot.
 
 `content_security_policy(ContentSecurityPolicy::new(CspMode::ReportOnly).directive("script-src", "'self' 'nonce-{nonce}'")
-.report_uri("/csp"))` adds a policy to HTML responses. `{nonce}` becomes a fresh per-response nonce, and the layer adds
-the same `nonce` attribute to every `<script>` tag in the page (including the layout's inline scripts), so a script injected
-without it is blocked. Start with `ReportOnly`, read the reports, then switch to `Enforce`. The layer sits inside
-compression; a body the upstream already encoded cannot be rewritten and gets no nonce. A page over 16 MiB is a 500.
-Styles are not nonced: a site using inline `style=` needs `'unsafe-inline'` in `style-src`.
+.report_uri("/csp"))` adds a policy to HTML responses. `{nonce}` becomes a fresh per-request nonce, also available to
+every template as `{{nonce}}` (and in code as `current_nonce()`). The embedded layout writes `nonce="{{nonce}}"` on its own
+inline scripts; write it on yours too. The layer never rewrites a body, so a script injected without the nonce is blocked.
+Start with `ReportOnly`, read the reports, then switch to `Enforce`. `{{@root.nonce}}` is empty off the request's task (a
+`tokio::spawn`ed render). A header value with control characters has them removed. Styles are not nonced: a site using
+inline `style=` needs `'unsafe-inline'` in `style-src`.
 
 ### Testing with `into_router`
 
