@@ -4093,7 +4093,7 @@ dependencies = [
 
 [[package]]
 name = "template-web-server"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "axum",
  "tokio",
@@ -5047,7 +5047,7 @@ dependencies = [
 
 [[package]]
 name = "webserver-base"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "axum",
  "axum-extra",
@@ -5078,6 +5078,7 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

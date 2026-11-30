@@ -32,6 +32,13 @@ pub enum WebServerError {
     #[error("the browser Sentry DSN is malformed")]
     SentryDsn(#[from] crate::analytics::SentryDsnParseError),
 
+    /// A security header value is not a valid HTTP header value.
+    #[cfg(feature = "webserver")]
+    #[error(
+        "the {name} security header value {value:?} is not a valid header value: remove control characters"
+    )]
+    SecurityHeader { name: &'static str, value: String },
+
     /// The server stopped with an error rather than a shutdown.
     #[error("the server stopped unexpectedly")]
     Serve(#[source] std::io::Error),
