@@ -21,6 +21,7 @@ mod outbound;
 mod overload;
 #[cfg(feature = "pages")]
 mod pages;
+mod security;
 mod server;
 mod shutdown;
 mod state;
@@ -33,6 +34,7 @@ pub use error::WebServerError;
 pub use frontend::{Frontend, FrontendParams, WellKnown};
 pub use outbound::{OutboundCall, record_outbound};
 pub use overload::{DeliberateOverload, overloaded};
+pub use security::{ContentSecurityPolicy, CspMode, NONCE_PLACEHOLDER, SecurityHeaders};
 pub use server::{API_PREFIX, DEFAULT_BODY_LIMIT, DEFAULT_PORT, ENV_HOST, ENV_PORT, WebServer};
 pub use shutdown::{AppShutdown, DEFAULT_DRAIN_TIMEOUT, Shutdown};
 pub use state::WebServerState;

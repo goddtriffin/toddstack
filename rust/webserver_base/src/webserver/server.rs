@@ -68,6 +68,7 @@ pub struct WebServer<S = ()> {
 
     body_limit: usize,
     compression: bool,
+    security: Option<super::security::SecurityHeaders>,
     limits: ConnectionLimits,
     root_dir: PathBuf,
     router: Router<WebServerState<S>>,
@@ -123,6 +124,7 @@ where
             app,
             body_limit: DEFAULT_BODY_LIMIT,
             compression: true,
+            security: None,
             limits: ConnectionLimits::new(),
             // Empty joins to the bare relative path: the working directory.
             root_dir: PathBuf::new(),
@@ -163,6 +165,15 @@ where
     #[must_use]
     pub const fn body_limit(mut self, body_limit: usize) -> Self {
         self.body_limit = body_limit;
+        self
+    }
+
+    /// Sends browser security headers: `nosniff`, a referrer policy, a permissions policy, no
+    /// framing, and optionally a Content-Security-Policy with a per-response script nonce. See
+    /// [`SecurityHeaders`](super::SecurityHeaders). Off by default.
+    #[must_use]
+    pub fn security_headers(mut self, headers: super::security::SecurityHeaders) -> Self {
+        self.security = Some(headers);
         self
     }
 
@@ -325,6 +336,10 @@ where
         not(feature = "pages"),
         expect(unused_mut, reason = "only a frontend merges routes into the router")
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one linear assembly path, so a test router cannot drift from the served one"
+    )]
     fn assemble(self, shutdown: Shutdown) -> Result<Assembled<S>, WebServerError> {
         let Self {
             host,
@@ -333,6 +348,7 @@ where
             app,
             body_limit,
             compression,
+            security,
             limits,
             root_dir,
             router,
@@ -438,7 +454,7 @@ where
         // The router takes the state by value; `run`'s cleanup needs it after
         // serving ends, and `WebServerState` is an `Arc` so this is a refcount.
         let app_router: Router = with_middleware(
-            app_router.with_state(state.clone()),
+            super::security::apply(app_router.with_state(state.clone()), security)?,
             body_limit,
             compression,
             telemetry::TraceRoutes::new(untraced).with_untraced_exact(untraced_exact),

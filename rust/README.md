@@ -113,6 +113,7 @@ opt-in, so a sidecar serving one health check is a valid server.
 | `from_env` / `from_env_with_state` | reads `WSB_ENVIRONMENT` (required), `WSB_HOST` (defaults `127.0.0.1` locally, `0.0.0.0` in production) and `WSB_PORT` (defaults `8080`) |
 | `body_limit` | request body cap, default 256 KiB — raise it for uploads |
 | `without_compression` | turns response compression off; see [Response compression](#response-compression) |
+| `security_headers` | opt-in browser security headers and a nonce'd Content-Security-Policy; see [Security headers](#security-headers) |
 | `connection_limits` | `ConnectionLimits::new().header_read_timeout(..).max_connections(..)`, default 30 s and 4096; see [Connections](#connections) |
 | `root_dir` | where `html/`, `static/` and `cache-buster.json` are read from, default the working directory — see [Testing](#testing-with-into_router) |
 | `nest` / `merge` / `nest_service` | your own routes |
@@ -258,6 +259,21 @@ The library does not generate them (that would pull a brotli encoder into every
 consumer); for example `brotli -f -q 11 static/data/words.<hash>.bdw`. Only
 precompress what is large and compressible: images and other already-compressed
 formats gain nothing.
+
+### Security headers
+
+`security_headers(SecurityHeaders::new())` sends `X-Content-Type-Options: nosniff`, `Referrer-Policy:
+strict-origin-when-cross-origin` and a `Permissions-Policy` denying camera, microphone, geolocation, payment and USB on every
+response. Every HTML response also gets an enforced `Content-Security-Policy: frame-ancestors 'none'` (its own header:
+a report-only policy ignores that directive) and `X-Frame-Options: DENY`. Change them with `referrer_policy`,
+`permissions_policy` and `frame_ancestors`; an invalid value fails the boot.
+
+`content_security_policy(ContentSecurityPolicy::new(CspMode::ReportOnly).directive("script-src", "'self' 'nonce-{nonce}'")
+.report_uri("/csp"))` adds a policy to HTML responses. `{nonce}` becomes a fresh per-response nonce, and the layer adds
+the same `nonce` attribute to every `<script>` tag in the page (including the layout's inline scripts), so a script injected
+without it is blocked. Start with `ReportOnly`, read the reports, then switch to `Enforce`. The layer sits inside
+compression; a body the upstream already encoded cannot be rewritten and gets no nonce. A page over 16 MiB is a 500.
+Styles are not nonced: a site using inline `style=` needs `'unsafe-inline'` in `style-src`.
 
 ### Testing with `into_router`
 

@@ -2,6 +2,13 @@
 
 Earlier releases are described in the git history and the README.
 
+## 0.4.6
+
+- New `WebServer::security_headers(SecurityHeaders)`: `nosniff`, `Referrer-Policy`, `Permissions-Policy`, and on HTML
+  `frame-ancestors` plus `X-Frame-Options`; optional `ContentSecurityPolicy` (report-only or enforced) with a
+  per-response nonce added to every `<script>` tag. Off unless called. See the README.
+- New dependency `uuid` (already in the tree), under the `webserver` feature.
+
 ## 0.4.5
 
 - `http_request_duration_seconds` uses the OpenTelemetry default buckets (0.005, 0.01, 0.025, 0.05, 0.075, 0.1,
