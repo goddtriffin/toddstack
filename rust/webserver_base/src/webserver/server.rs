@@ -454,7 +454,7 @@ where
         // The router takes the state by value; `run`'s cleanup needs it after
         // serving ends, and `WebServerState` is an `Arc` so this is a refcount.
         let app_router: Router = with_middleware(
-            super::security::apply(app_router.with_state(state.clone()), security)?,
+            super::security::apply(app_router.with_state(state.clone()), security),
             body_limit,
             compression,
             telemetry::TraceRoutes::new(untraced).with_untraced_exact(untraced_exact),

@@ -199,7 +199,8 @@ impl<S> WebServerState<S> {
             self.0.environment,
             self.cache_buster_map(),
             data,
-        )?;
+        )?
+        .with_nonce(super::security::current_nonce());
 
         Ok(Html(registry.render(page.template(), &template_data)?))
     }
