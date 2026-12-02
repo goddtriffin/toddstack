@@ -113,7 +113,8 @@ opt-in, so a sidecar serving one health check is a valid server.
 | `from_env` / `from_env_with_state` | reads `WSB_ENVIRONMENT` (required), `WSB_HOST` (defaults `127.0.0.1` locally, `0.0.0.0` in production) and `WSB_PORT` (defaults `8080`) |
 | `body_limit` | request body cap, default 256 KiB — raise it for uploads |
 | `without_compression` | turns response compression off; see [Response compression](#response-compression) |
-| `security_headers` | opt-in browser security headers and a nonce'd Content-Security-Policy; see [Security headers](#security-headers) |
+| `security_headers` | replaces the default browser security headers; adds a nonce'd Content-Security-Policy; see [Security headers](#security-headers) |
+| `without_security_headers` | sends no security headers; rarely right, see [Security headers](#security-headers) |
 | `connection_limits` | `ConnectionLimits::new().header_read_timeout(..).max_connections(..)`, default 30 s and 4096; see [Connections](#connections) |
 | `root_dir` | where `html/`, `static/` and `cache-buster.json` are read from, default the working directory — see [Testing](#testing-with-into_router) |
 | `nest` / `merge` / `nest_service` | your own routes |
@@ -262,11 +263,15 @@ formats gain nothing.
 
 ### Security headers
 
-`security_headers(SecurityHeaders::new())` sends `X-Content-Type-Options: nosniff`, `Referrer-Policy:
+Every server sends `SecurityHeaders::new()` by default: `X-Content-Type-Options: nosniff`, `Referrer-Policy:
 strict-origin-when-cross-origin` and a `Permissions-Policy` denying camera, microphone, geolocation, payment and USB on every
 response. Every HTML response also gets an enforced `frame-ancestors 'none'`: in its own `Content-Security-Policy` header, or merged into your policy's single header
 when that policy is `Enforce` (a report-only policy ignores the directive, so it never carries it), and `X-Frame-Options: DENY`. Change them with `referrer_policy`,
 `permissions_policy` and `frame_ancestors`; an invalid value fails the boot.
+
+`security_headers(h)` replaces the whole set, so build `h` from `SecurityHeaders::new()`. A site embedded by other sites
+(itch.io, iframes) needs `frame_ancestors`; a site using the camera, microphone, geolocation, payment or USB needs
+`permissions_policy`. `without_security_headers()` turns the layer off; it is rarely right.
 
 `content_security_policy(ContentSecurityPolicy::new(CspMode::ReportOnly).directive("script-src", "'self' 'nonce-{nonce}'")
 .report_uri("/csp"))` adds a policy to HTML responses. `{nonce}` becomes a fresh per-request nonce, also available to

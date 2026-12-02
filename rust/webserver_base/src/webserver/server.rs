@@ -124,7 +124,7 @@ where
             app,
             body_limit: DEFAULT_BODY_LIMIT,
             compression: true,
-            security: None,
+            security: Some(super::security::SecurityHeaders::new()),
             limits: ConnectionLimits::new(),
             // Empty joins to the bare relative path: the working directory.
             root_dir: PathBuf::new(),
@@ -168,12 +168,24 @@ where
         self
     }
 
-    /// Sends browser security headers: `nosniff`, a referrer policy, a permissions policy, no
-    /// framing, and optionally a Content-Security-Policy with a per-response script nonce. See
-    /// [`SecurityHeaders`](super::SecurityHeaders). Off by default.
+    /// Replaces the browser security headers every server sends by default
+    /// ([`SecurityHeaders::new`](super::SecurityHeaders::new)): `nosniff`, a referrer policy, a
+    /// permissions policy, no framing, and optionally a Content-Security-Policy with a
+    /// per-response script nonce. The whole set is replaced, so start from
+    /// `SecurityHeaders::new()` and change what the site needs. See
+    /// [`SecurityHeaders`](super::SecurityHeaders).
     #[must_use]
     pub fn security_headers(mut self, headers: super::security::SecurityHeaders) -> Self {
         self.security = Some(headers);
+        self
+    }
+
+    /// Sends no browser security headers at all. Rarely right: every server sends them by
+    /// default, and a site that needs framing or a device permission should loosen only that
+    /// through [`security_headers`](Self::security_headers) instead.
+    #[must_use]
+    pub fn without_security_headers(mut self) -> Self {
+        self.security = None;
         self
     }
 

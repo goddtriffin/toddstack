@@ -1,4 +1,6 @@
-//! Browser security headers, opt-in through [`WebServer::security_headers`](super::WebServer::security_headers).
+//! Browser security headers, sent by default ([`SecurityHeaders::new`]). Replace the set with
+//! [`WebServer::security_headers`](super::WebServer::security_headers), or turn it off with
+//! [`WebServer::without_security_headers`](super::WebServer::without_security_headers) (rarely right).
 //!
 //! Every response gets `X-Content-Type-Options`, `Referrer-Policy` and `Permissions-Policy`.
 //! An HTML response also gets `frame-ancestors`, `X-Frame-Options`, and the optional
@@ -157,7 +159,8 @@ impl ContentSecurityPolicy {
     }
 }
 
-/// The security headers a server sends. [`new`](Self::new) is the strict default.
+/// The security headers a server sends. [`new`](Self::new) is the strict default every
+/// [`WebServer`](super::WebServer) uses unless the site replaces it.
 #[derive(Clone, Debug)]
 pub struct SecurityHeaders {
     referrer_policy: String,
