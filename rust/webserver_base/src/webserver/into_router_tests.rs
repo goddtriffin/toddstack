@@ -193,7 +193,9 @@ async fn a_page_renders_and_links_its_stylesheet_by_its_hashed_url() {
 async fn a_declared_smart_app_banner_is_in_every_pages_head_with_its_own_url() {
     let root: PathBuf = built_site("smart-app-banner");
     let banner: SmartAppBanner =
-        SmartAppBanner::new("123456789").with_app_clip_bundle_id("com.fixture.app.Clip");
+        SmartAppBanner::new("123456789")
+            .with_app_clip_bundle_id("com.fixture.app.Clip")
+            .with_app_clip_card();
     let pages: Pages = Pages::new().static_page(PageTemplateData::new("home", "Home", "/"), ());
     let router: Router = site_router_with(
         &root,
@@ -208,7 +210,7 @@ async fn a_declared_smart_app_banner_is_in_every_pages_head_with_its_own_url() {
     let body: String = text(get(&router, "/").await).await;
     // Handlebars escapes `=` as `&#x3D;`; the browser decodes it, and keeping the escaping is what
     // stops a quote in a page URL from breaking out of the attribute.
-    let expected: &str = r#"<meta name="apple-itunes-app" content="app-id&#x3D;123456789, app-clip-bundle-id&#x3D;com.fixture.app.Clip, app-argument&#x3D;https://fixture.example/">"#;
+    let expected: &str = r#"<meta name="apple-itunes-app" content="app-id&#x3D;123456789, app-clip-bundle-id&#x3D;com.fixture.app.Clip, app-clip-display&#x3D;card, app-argument&#x3D;https://fixture.example/">"#;
     assert!(body.contains(expected), "{body}");
 }
 

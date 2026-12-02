@@ -2,10 +2,11 @@
 
 Earlier releases are described in the git history and the README.
 
-## 0.6.0
+## 0.5.2
 
 - New: `BaseTemplateData::with_smart_app_banner(SmartAppBanner)` emits `<meta name="apple-itunes-app">` (`app-id`,
-  optional `app-clip-bundle-id`, `app-argument` defaulting to each page's canonical URL) on every page. Off by default.
+  optional `app-clip-bundle-id`, `app-clip-display=card` via `with_app_clip_card()`, and `app-argument` defaulting to
+  each page's canonical URL, commas as `%2C`) on every page. Off by default.
 
 ## 0.5.1
 
