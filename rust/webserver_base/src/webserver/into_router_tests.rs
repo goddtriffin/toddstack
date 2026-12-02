@@ -852,3 +852,96 @@ async fn every_layout_script_carries_the_policy_nonce_and_an_injected_one_does_n
         "{body}"
     );
 }
+
+fn header_values(response: &Response, name: &str) -> Vec<String> {
+    response
+        .headers()
+        .get_all(name)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn sidecar() -> WebServer {
+    WebServer::new("127.0.0.1", 0, Environment::Production)
+        .root_dir(std::env::temp_dir().join("wsb-into-router-no-such-root"))
+}
+
+#[tokio::test]
+async fn a_server_sends_the_strict_security_headers_by_default() {
+    let root: PathBuf = built_site("security-default");
+    let router: Router = site_router(&root).expect("the built site boots");
+
+    let page: Response = get(&router, "/").await;
+    assert_eq!(
+        vec!["nosniff"],
+        header_values(&page, "x-content-type-options")
+    );
+    assert_eq!(vec!["DENY"], header_values(&page, "x-frame-options"));
+    assert_eq!(
+        vec!["frame-ancestors 'none'"],
+        header_values(&page, "content-security-policy")
+    );
+    assert_eq!(1, header_values(&page, "permissions-policy").len());
+
+    let api: Response = get(&router, "/api/v1/health").await;
+    assert_eq!(
+        vec!["nosniff"],
+        header_values(&api, "x-content-type-options")
+    );
+    assert_eq!(0, header_values(&api, "x-frame-options").len());
+}
+
+#[tokio::test]
+async fn local_development_gets_the_same_strict_headers() {
+    // `shakedown devices serve` and `sweep` proxy the site and rewrite its framing headers, so
+    // local development needs no looser rule than production.
+    let root: PathBuf = built_site("security-local");
+    let router: Router = WebServer::new("127.0.0.1", 0, Environment::Local)
+        .root_dir(&root)
+        .frontend(frontend())
+        .into_router(Shutdown::manual())
+        .expect("the built site boots");
+    let page: Response = get(&router, "/").await;
+    assert_eq!(vec!["DENY"], header_values(&page, "x-frame-options"));
+}
+
+#[tokio::test]
+async fn without_security_headers_sends_none() {
+    let router: Router = sidecar()
+        .without_security_headers()
+        .into_router(Shutdown::manual())
+        .expect("a sidecar always boots");
+    let response: Response = get(&router, "/api/v1/health").await;
+    assert_eq!(0, header_values(&response, "x-content-type-options").len());
+    assert_eq!(0, header_values(&response, "permissions-policy").len());
+    assert_eq!(0, header_values(&response, "referrer-policy").len());
+}
+
+#[tokio::test]
+async fn security_headers_replaces_the_whole_default_set() {
+    use crate::webserver::SecurityHeaders;
+
+    let root: PathBuf = built_site("security-replace");
+    let router: Router = WebServer::new("127.0.0.1", 0, Environment::Production)
+        .root_dir(&root)
+        .frontend(frontend())
+        .security_headers(
+            SecurityHeaders::new()
+                .frame_ancestors("https://itch.io")
+                .permissions_policy("microphone=(self)"),
+        )
+        .into_router(Shutdown::manual())
+        .expect("the built site boots");
+    let page: Response = get(&router, "/").await;
+    assert_eq!(
+        vec!["frame-ancestors https://itch.io"],
+        header_values(&page, "content-security-policy")
+    );
+    assert_eq!(0, header_values(&page, "x-frame-options").len());
+    assert_eq!(
+        vec!["microphone=(self)"],
+        header_values(&page, "permissions-policy")
+    );
+}

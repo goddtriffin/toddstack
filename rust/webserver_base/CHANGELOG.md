@@ -2,13 +2,42 @@
 
 Earlier releases are described in the git history and the README.
 
+## 0.5.0
+
+- Change: every `WebServer` now sends `SecurityHeaders::new()` by default: `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` denying camera, microphone, geolocation,
+  payment and USB, and on HTML `frame-ancestors 'none'` plus `X-Frame-Options: DENY`. `security_headers(h)` still
+  replaces the whole set. New `WebServer::without_security_headers()` sends none (rarely right).
+
+### Upgrading
+
+Override before upgrading if your site:
+- is embedded by another site (itch.io, an iframe): it would stop loading in the frame. Set `frame_ancestors`.
+- uses the camera, microphone, geolocation, payment or USB: the browser would now deny them. Set `permissions_policy`.
+
+```rust
+// Embedded by itch.io, and uses the microphone. Start from the defaults, change only what the site needs.
+let server = server.security_headers(
+    SecurityHeaders::new()
+        .frame_ancestors("https://itch.io https://*.itch.zone")
+        .permissions_policy("microphone=(self), camera=(), geolocation=(), payment=(), usb=()"),
+);
+
+// Opt out entirely (rarely right):
+let server = server.without_security_headers();
+```
+
+Local development needs no change: `shakedown devices serve` and `sweep` proxy the site and rewrite its framing
+headers.
+
 ## 0.4.8
 
 - Change: an HTML page with an enforced `ContentSecurityPolicy` now gets ONE `Content-Security-Policy` header, with
   `frame-ancestors` merged in, instead of two. A site's own `frame-ancestors` is never loosened: ours wins when it is
   `'none'`, the site's stays when it is `'none'` or lists the same sources, and any other pair keeps two enforced
   headers (the browser intersects them, as before). A report-only policy still gets `frame-ancestors` in its own
-  enforced header. Non-HTML responses are unchanged.
+  enforced header. Merging is skipped when the policy holds `;`, `,` or control characters (two headers then, as
+  before). Non-HTML responses are unchanged.
 
 ## 0.4.7
 
