@@ -37,6 +37,11 @@
   <meta name="theme-color" content="{{this.content}}"{{#if this.media}} media="{{this.media}}"{{/if}}>
   {{/each}}
 
+  {{! Safari Smart App Banner / App Clip card; only when the site declared an app. }}
+  {{#if smart_app_banner}}
+  <meta name="apple-itunes-app" content="{{smart_app_banner}}">
+  {{/if}}
+
   {{! Open Graph — https://ogp.me/
       Read by Facebook, LinkedIn, Slack, Discord, iMessage, WhatsApp, Telegram
       and Signal. `og:image` is absolute because a crawler fetching this page in

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::site_entity::SiteEntity;
+use super::smart_app_banner::SmartAppBanner;
 use super::theme::{Fallback, ThemeColor, ThemeScript};
 
 /// Everything [`BaseTemplateData::new`] requires.
@@ -74,6 +75,8 @@ pub struct BaseTemplateData {
     scripts: Vec<String>,
     #[serde(default)]
     site: Value,
+    #[serde(default)]
+    smart_app_banner: Option<SmartAppBanner>,
 }
 
 impl BaseTemplateData {
@@ -105,6 +108,7 @@ impl BaseTemplateData {
             style_sheets: params.style_sheets,
             scripts: params.scripts,
             site: Value::Null,
+            smart_app_banner: None,
         }
     }
 
@@ -126,6 +130,20 @@ impl BaseTemplateData {
         self.site = serde_json::to_value(site)
             .unwrap_or_else(|error| panic!("the site data is unserializable: {error}"));
         self
+    }
+
+    /// Advertises the site's iOS app (or App Clip) to Safari on every page, as
+    /// `<meta name="apple-itunes-app">`. Absent by default.
+    #[must_use]
+    pub fn with_smart_app_banner(mut self, smart_app_banner: SmartAppBanner) -> Self {
+        self.smart_app_banner = Some(smart_app_banner);
+        self
+    }
+
+    /// The Smart App Banner, if the site declared one.
+    #[must_use]
+    pub const fn smart_app_banner(&self) -> Option<&SmartAppBanner> {
+        self.smart_app_banner.as_ref()
     }
 
     /// Overrides the author.
@@ -465,7 +483,9 @@ impl BaseTemplateData {
 
 #[cfg(test)]
 mod tests {
-    use super::{BaseTemplateData, BaseTemplateDataParams, Fallback, SiteEntity, ThemeColor};
+    use super::{
+        BaseTemplateData, BaseTemplateDataParams, Fallback, SiteEntity, SmartAppBanner, ThemeColor,
+    };
 
     fn params() -> BaseTemplateDataParams {
         BaseTemplateDataParams {
@@ -532,6 +552,22 @@ mod tests {
         assert_eq!(expected.copyright_start, actual.copyright_start());
         assert_eq!(expected.style_sheets, actual.style_sheets());
         assert_eq!(expected.scripts, actual.scripts());
+    }
+
+    #[test]
+    fn the_smart_app_banner_is_absent_until_declared() {
+        let expected: Option<SmartAppBanner> = None;
+        let actual: Option<SmartAppBanner> = BaseTemplateData::new(params())
+            .smart_app_banner()
+            .cloned();
+        assert_eq!(expected, actual);
+
+        let expected: Option<SmartAppBanner> = Some(SmartAppBanner::new("42"));
+        let actual: Option<SmartAppBanner> = BaseTemplateData::new(params())
+            .with_smart_app_banner(SmartAppBanner::new("42"))
+            .smart_app_banner()
+            .cloned();
+        assert_eq!(expected, actual);
     }
 
     #[test]

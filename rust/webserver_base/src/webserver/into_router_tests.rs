@@ -24,7 +24,8 @@ use crate::assets::generate::generate_static_assets_in;
 use crate::assets::{CacheBuster, CacheBusterError, Phase};
 use crate::environment::Environment;
 use crate::templates::{
-    BaseTemplateData, BaseTemplateDataParams, Fallback, PageTemplateData, SiteEntity, ThemeColor,
+    BaseTemplateData, BaseTemplateDataParams, Fallback, PageTemplateData, SiteEntity, SmartAppBanner,
+    ThemeColor,
 };
 
 use crate::templates::TemplateError;
@@ -90,33 +91,45 @@ fn frontend_with(pages: Pages) -> FrontendParams {
     frontend_with_analytics(pages, AnalyticsConfig::new("fixture"))
 }
 
+fn fixture_base() -> BaseTemplateData {
+    BaseTemplateData::new(BaseTemplateDataParams {
+        project: String::from("Fixture"),
+        description: String::from("A site that exists to be booted."),
+        author: String::from("Fixture Author"),
+        base_url: String::from("https://fixture.example"),
+        twitter_username: String::from("fixture"),
+        social_image: String::from("static/image/social/card.webp"),
+        social_image_alt: String::from("Fixture card"),
+        theme_color: ThemeColor::light_dark("#ffffff", "#000000"),
+        theme_fallback: Fallback::Dark,
+        site_entity: SiteEntity::person("Fixture Author"),
+        language_code: String::from("en"),
+        country_code: String::from("US"),
+        see_also: Vec::new(),
+        copyright_start: String::from("2026"),
+        style_sheets: vec![String::from(STYLESHEET)],
+        scripts: Vec::new(),
+    })
+    .with_site(json!({
+        "phone": "(555) 010-0000",
+        "nav": [
+            { "href": "/", "label": "Home" },
+            { "href": "/things", "label": "Things" },
+        ],
+    }))
+}
+
 fn frontend_with_analytics(pages: Pages, analytics: AnalyticsConfig) -> FrontendParams {
+    frontend_with_base(fixture_base(), pages, analytics)
+}
+
+fn frontend_with_base(
+    base: BaseTemplateData,
+    pages: Pages,
+    analytics: AnalyticsConfig,
+) -> FrontendParams {
     FrontendParams::new(
-        BaseTemplateData::new(BaseTemplateDataParams {
-            project: String::from("Fixture"),
-            description: String::from("A site that exists to be booted."),
-            author: String::from("Fixture Author"),
-            base_url: String::from("https://fixture.example"),
-            twitter_username: String::from("fixture"),
-            social_image: String::from("static/image/social/card.webp"),
-            social_image_alt: String::from("Fixture card"),
-            theme_color: ThemeColor::light_dark("#ffffff", "#000000"),
-            theme_fallback: Fallback::Dark,
-            site_entity: SiteEntity::person("Fixture Author"),
-            language_code: String::from("en"),
-            country_code: String::from("US"),
-            see_also: Vec::new(),
-            copyright_start: String::from("2026"),
-            style_sheets: vec![String::from(STYLESHEET)],
-            scripts: Vec::new(),
-        })
-        .with_site(json!({
-            "phone": "(555) 010-0000",
-            "nav": [
-                { "href": "/", "label": "Home" },
-                { "href": "/things", "label": "Things" },
-            ],
-        })),
+        base,
         pages,
         analytics,
         "https://abc123@o4504844394627072.ingest.sentry.io/4504862450515968",
@@ -174,6 +187,36 @@ async fn a_page_renders_and_links_its_stylesheet_by_its_hashed_url() {
     let body: String = text(response).await;
     assert!(body.contains("home of Fixture"), "{body}");
     assert!(body.contains(&format!("/{hashed}")), "{body}");
+}
+
+#[tokio::test]
+async fn a_declared_smart_app_banner_is_in_every_pages_head_with_its_own_url() {
+    let root: PathBuf = built_site("smart-app-banner");
+    let banner: SmartAppBanner =
+        SmartAppBanner::new("123456789").with_app_clip_bundle_id("com.fixture.app.Clip");
+    let pages: Pages = Pages::new().static_page(PageTemplateData::new("home", "Home", "/"), ());
+    let router: Router = site_router_with(
+        &root,
+        frontend_with_base(
+            fixture_base().with_smart_app_banner(banner),
+            pages,
+            AnalyticsConfig::new("fixture"),
+        ),
+    )
+    .expect("the built site boots");
+
+    let body: String = text(get(&router, "/").await).await;
+    let expected: &str = r#"<meta name="apple-itunes-app" content="app-id=123456789, app-clip-bundle-id=com.fixture.app.Clip, app-argument=https://fixture.example/">"#;
+    assert!(body.contains(expected), "{body}");
+}
+
+#[tokio::test]
+async fn a_site_with_no_smart_app_banner_emits_no_tag() {
+    let root: PathBuf = built_site("no-smart-app-banner");
+    let router: Router = site_router(&root).expect("the built site boots");
+
+    let body: String = text(get(&router, "/").await).await;
+    assert!(!body.contains("apple-itunes-app"), "{body}");
 }
 
 #[tokio::test]

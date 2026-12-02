@@ -12,6 +12,7 @@ use super::base::BaseTemplateData;
 use super::error::TemplateError;
 use super::frontend::FrontendRuntime;
 use super::page::{Article, PageTemplateData};
+use super::smart_app_banner::SmartAppBanner;
 use super::theme::ThemeColorTag;
 
 /// What Handlebars sees: base data, page data, what the server computed, and
@@ -77,6 +78,9 @@ where
     /// Computed per render, never cached — a long-running server would
     /// otherwise keep claiming last year after New Year's.
     pub copyright_end: i32,
+
+    /// The `apple-itunes-app` content, when the site declared a Smart App Banner.
+    pub smart_app_banner: Option<String>,
 
     // ── theme ─────────────────────────────────────────────────────────────
     pub color_scheme: &'static str,
@@ -166,6 +170,10 @@ where
             has_svg_icon: frontend.is_some_and(|f| f.has_svg_icon),
             preconnect,
             copyright_end: i32::from(Timestamp::now().to_zoned_datetime(TimeZone::UTC).year()),
+
+            smart_app_banner: base
+                .smart_app_banner()
+                .map(|banner: &SmartAppBanner| banner.content(&canonical_url)),
 
             color_scheme: base.theme_color().color_scheme(),
             theme_colors: base.theme_color().tags(),
@@ -369,6 +377,7 @@ mod tests {
     use crate::templates::base::{BaseTemplateData, BaseTemplateDataParams};
     use crate::templates::page::PageTemplateData;
     use crate::templates::site_entity::SiteEntity;
+    use crate::templates::smart_app_banner::SmartAppBanner;
     use crate::templates::theme::ThemeColor;
 
     use super::{TemplateData, absolute_asset, jsonld_script, origin_of, preconnect_origins};
@@ -485,6 +494,28 @@ mod tests {
         assert_eq!("light dark", actual.color_scheme);
         assert_eq!(2, actual.theme_colors.len());
         assert_eq!("website", actual.og_type);
+    }
+
+    #[test]
+    fn the_smart_app_banner_content_uses_each_pages_canonical_url() {
+        let cache: BTreeMap<String, String> = BTreeMap::new();
+        let page: PageTemplateData = PageTemplateData::new("play", "Play", "/play");
+
+        let without: TemplateData<'_, ()> =
+            TemplateData::assemble(&base(), &page, None, Environment::Local, &cache, ())
+                .expect("assembles");
+        assert_eq!(None, without.smart_app_banner);
+
+        let with_banner: BaseTemplateData = base().with_smart_app_banner(
+            SmartAppBanner::new("123").with_app_clip_bundle_id("com.example.Clip"),
+        );
+        let with: TemplateData<'_, ()> =
+            TemplateData::assemble(&with_banner, &page, None, Environment::Local, &cache, ())
+                .expect("assembles");
+        let expected: Option<String> = Some(String::from(
+            "app-id=123, app-clip-bundle-id=com.example.Clip, app-argument=https://www.toddgriffin.me/play",
+        ));
+        assert_eq!(expected, with.smart_app_banner);
     }
 
     #[test]

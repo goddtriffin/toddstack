@@ -12,6 +12,7 @@ mod registry;
 mod render;
 pub mod robots;
 mod site_entity;
+mod smart_app_banner;
 mod theme;
 
 pub use base::{BaseTemplateData, BaseTemplateDataParams};
@@ -27,6 +28,7 @@ pub use registry::{
 };
 pub use render::TemplateData;
 pub use site_entity::SiteEntity;
+pub use smart_app_banner::SmartAppBanner;
 pub use theme::{Fallback, THEME_STORAGE_KEY, ThemeColor, ThemeColorTag, ThemeScript};
 
 #[cfg(feature = "preset")]

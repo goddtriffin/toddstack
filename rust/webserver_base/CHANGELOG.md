@@ -2,6 +2,11 @@
 
 Earlier releases are described in the git history and the README.
 
+## 0.6.0
+
+- New: `BaseTemplateData::with_smart_app_banner(SmartAppBanner)` emits `<meta name="apple-itunes-app">` (`app-id`,
+  optional `app-clip-bundle-id`, `app-argument` defaulting to each page's canonical URL) on every page. Off by default.
+
 ## 0.5.1
 
 - The analytics relays now record outbound-call metrics through `OutboundCall`: `http_client_request_duration_seconds`,
