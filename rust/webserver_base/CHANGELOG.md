@@ -7,6 +7,11 @@ Earlier releases are described in the git history and the README.
 - Fix: since 0.4.6 every line of a rendered page was indented by two spaces, because the layout included the page
   body as an indented partial and Handlebars indents every line of an indented partial. That corrupted multi-line
   text in `<textarea>` and `<pre>`. The include now sits at column 0, and a test pins the bytes.
+- Change: an HTML page with an enforced `ContentSecurityPolicy` now gets ONE `Content-Security-Policy` header, with
+  `frame-ancestors` merged in, instead of two. A site's own `frame-ancestors` is never loosened: ours wins when it is
+  `'none'`, the site's stays when it is `'none'` or lists the same sources, and any other pair keeps two enforced
+  headers (the browser intersects them, as before). A report-only policy still gets `frame-ancestors` in its own
+  enforced header. Non-HTML responses are unchanged.
 
 ## 0.4.6
 
