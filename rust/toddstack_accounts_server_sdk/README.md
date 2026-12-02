@@ -457,7 +457,7 @@ derive from it. `http` is accepted only for `127.0.0.1`, `localhost` and `::1`; 
 
 ## Added
 
-**0.11.0** (additive, nothing breaks; accounts-service 0.3.0 and 0.4.0): `Player::read_all(before: Option<jiff::Timestamp>) -> ReadAll { marked, unread }` (`POST /inbox/read-all`; friend requests stay unread). `expires_at: Option<jiff::Timestamp>` on `Event` and `Notification` (skipped when `None`; must be in the future, else 400); `InboxItem::expires_at`. Inbox paging: `Player::inbox_page(limit, before: Option<&str>)` and `Inbox::next_cursor` (opaque; `None` at the end); `inbox(limit)` is unchanged. `jiff` gains its `serde` feature.
+**0.11.0** (accounts-service 0.3.0 and 0.4.0; breaking only for struct literals of `Event`, `Notification`, `InboxItem` or `Inbox`: add `expires_at: None` / `next_cursor: None`, or use `..Default::default()` / `Notification::new`): `Player::read_all(before: Option<jiff::Timestamp>) -> ReadAll { marked, unread }` (`POST /inbox/read-all`; friend requests stay unread). `expires_at: Option<jiff::Timestamp>` on `Event` and `Notification` (skipped when `None`; must be in the future, else 400); `InboxItem::expires_at`. Inbox paging: `Player::inbox_page(limit, before: Option<&str>)` and `Inbox::next_cursor` (opaque; `None` at the end); `inbox(limit)` is unchanged. `jiff` gains its `serde` feature.
 
 **0.10.1** (adds two accessors, nothing breaks): `Event::via_client()` (`friend_request.created`: the client id that made the request, or `None`) and `Event::settled_requests()` (`friendship.created`: the requests it settles, as `SettledRequest { from_sub, to_sub, via_client }`; both when mutual, empty when none was pending or the service is older).
 
