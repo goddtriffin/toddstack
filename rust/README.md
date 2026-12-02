@@ -264,8 +264,8 @@ formats gain nothing.
 
 `security_headers(SecurityHeaders::new())` sends `X-Content-Type-Options: nosniff`, `Referrer-Policy:
 strict-origin-when-cross-origin` and a `Permissions-Policy` denying camera, microphone, geolocation, payment and USB on every
-response. Every HTML response also gets an enforced `Content-Security-Policy: frame-ancestors 'none'` (its own header:
-a report-only policy ignores that directive) and `X-Frame-Options: DENY`. Change them with `referrer_policy`,
+response. Every HTML response also gets an enforced `frame-ancestors 'none'`: in its own `Content-Security-Policy` header, or merged into your policy's single header
+when that policy is `Enforce` (a report-only policy ignores the directive, so it never carries it), and `X-Frame-Options: DENY`. Change them with `referrer_policy`,
 `permissions_policy` and `frame_ancestors`; an invalid value fails the boot.
 
 `content_security_policy(ContentSecurityPolicy::new(CspMode::ReportOnly).directive("script-src", "'self' 'nonce-{nonce}'")

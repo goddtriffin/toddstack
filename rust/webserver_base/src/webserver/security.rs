@@ -1,13 +1,15 @@
 //! Browser security headers, opt-in through [`WebServer::security_headers`](super::WebServer::security_headers).
 //!
 //! Every response gets `X-Content-Type-Options`, `Referrer-Policy` and `Permissions-Policy`.
-//! An HTML response also gets `frame-ancestors` (enforced, in its own policy header, because a
-//! report-only policy ignores that directive), `X-Frame-Options`, and the optional
-//! [`ContentSecurityPolicy`]. The layer only sets headers; it never rewrites a body. A policy that
+//! An HTML response also gets `frame-ancestors`, `X-Frame-Options`, and the optional
+//! [`ContentSecurityPolicy`]. An enforced policy carries `frame-ancestors` inside the one
+//! `Content-Security-Policy` header; a report-only policy ignores that directive, so then
+//! `frame-ancestors` stays enforced in its own header. The layer only sets headers; it never rewrites a body. A policy that
 //! uses `{nonce}` gets a fresh nonce per request, which the layer hands to rendering as
 //! `{{nonce}}` (see [`current_nonce`]); a template writes `nonce="{{nonce}}"` on each script it
 //! trusts, so a script injected without it is blocked.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
@@ -51,8 +53,9 @@ pub enum CspMode {
 ///
 /// A directive value containing [`NONCE_PLACEHOLDER`] gets this response's nonce. Templates read
 /// the same value as `{{nonce}}` and write it on their own scripts; the layer does not touch the
-/// body. Do not list `frame-ancestors` here:
-/// use [`SecurityHeaders::frame_ancestors`].
+/// body. Prefer [`SecurityHeaders::frame_ancestors`] over listing `frame-ancestors` here; if you do
+/// list it, an enforced policy is merged with the server's so the stricter one holds (never
+/// weaker than both applied together). A report-only policy never enforces it.
 #[derive(Clone, Debug)]
 pub struct ContentSecurityPolicy {
     mode: CspMode,
@@ -91,16 +94,48 @@ impl ContentSecurityPolicy {
             .any(|(_, value): &(String, String)| value.contains(NONCE_PLACEHOLDER))
     }
 
-    fn template(&self) -> String {
-        let mut parts: Vec<String> = self
-            .directives
-            .iter()
-            .map(|(name, value): &(String, String)| format!("{name} {value}"))
-            .collect();
+    /// The policy text, with `frame_ancestors` (the server's own sources) merged in when `merge` is
+    /// set. Returns the text and whether `frame-ancestors` still needs its own enforced header.
+    ///
+    /// Before merging, a response carried two enforced headers and the browser applied both, so
+    /// the effective `frame-ancestors` was the intersection of the two. One header cannot hold two
+    /// `frame-ancestors` (the browser ignores the second), so the merge never loosens that:
+    /// - the site policy has none: the server's is appended;
+    /// - the server's is `'none'`: it replaces the site's (nothing is stricter);
+    /// - the site's is `'none'`, or lists the same sources as the server's: the site's stays;
+    /// - any other pair cannot be intersected as text without parsing hosts and wildcards, so the
+    ///   server's goes back into its own header and the browser intersects the two, as before.
+    fn template(&self, frame_ancestors: &str, merge: bool) -> (String, bool) {
+        let ours: &str = frame_ancestors.trim();
+        let mut separate: bool = !merge;
+        let mut parts: Vec<String> = Vec::new();
+        let mut seen: bool = false;
+        for (name, value) in &self.directives {
+            if merge && name.trim().eq_ignore_ascii_case("frame-ancestors") {
+                if seen {
+                    // The browser ignores a repeated directive, so a repeat adds nothing.
+                    continue;
+                }
+                seen = true;
+                if ours == "'none'" {
+                    parts.push("frame-ancestors 'none'".to_owned());
+                } else if value.trim() == "'none'" || same_sources(value, ours) {
+                    parts.push(format!("{name} {value}"));
+                } else {
+                    separate = true;
+                    parts.push(format!("{name} {value}"));
+                }
+                continue;
+            }
+            parts.push(format!("{name} {value}"));
+        }
+        if merge && !seen {
+            parts.push(format!("frame-ancestors {ours}"));
+        }
         if let Some(uri) = &self.report_uri {
             parts.push(format!("report-uri {uri}"));
         }
-        parts.join("; ")
+        (parts.join("; "), separate)
     }
 
     const fn header_name(&self) -> HeaderName {
@@ -174,21 +209,33 @@ impl SecurityHeaders {
             "'self'" => Some(HeaderValue::from_static("SAMEORIGIN")),
             _ => None,
         };
+        let mut separate_frame: bool = true;
         let csp: Option<(HeaderName, String, bool)> = self.csp.as_ref().map(|policy| {
-            (
-                policy.header_name(),
-                clean(&policy.template()),
-                policy.uses_nonce(),
-            )
+            let merge: bool = matches!(policy.mode, CspMode::Enforce);
+            let (template, separate): (String, bool) =
+                policy.template(&self.frame_ancestors, merge);
+            separate_frame = separate;
+            (policy.header_name(), clean(&template), policy.uses_nonce())
         });
         Arc::new(Built {
             referrer_policy: value(&self.referrer_policy),
             permissions_policy: value(&self.permissions_policy),
-            frame_policy: value(&format!("frame-ancestors {}", self.frame_ancestors)),
+            frame_policy: separate_frame
+                .then(|| value(&format!("frame-ancestors {}", self.frame_ancestors))),
             frame_options,
             csp,
         })
     }
+}
+
+/// Whether two `frame-ancestors` source lists name the same sources, in any order.
+fn same_sources(a: &str, b: &str) -> bool {
+    let set = |text: &str| -> BTreeSet<String> {
+        text.split_whitespace()
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
+    set(a) == set(b)
 }
 
 /// `text` without control characters, which no header value can carry.
@@ -204,7 +251,7 @@ fn value(text: &str) -> HeaderValue {
 pub(super) struct Built {
     referrer_policy: HeaderValue,
     permissions_policy: HeaderValue,
-    frame_policy: HeaderValue,
+    frame_policy: Option<HeaderValue>,
     frame_options: Option<HeaderValue>,
     csp: Option<(HeaderName, String, bool)>,
 }
@@ -254,7 +301,9 @@ async fn layer(State(built): State<Arc<Built>>, request: Request, next: Next) ->
     if !is_html {
         return response;
     }
-    headers.append(header::CONTENT_SECURITY_POLICY, built.frame_policy.clone());
+    if let Some(frame_policy) = &built.frame_policy {
+        headers.append(header::CONTENT_SECURITY_POLICY, frame_policy.clone());
+    }
     if let Some(options) = &built.frame_options {
         headers.insert(X_FRAME_OPTIONS, options.clone());
     }
@@ -339,6 +388,7 @@ mod tests {
             vec!["frame-ancestors 'none'"],
             header_of(&response, "content-security-policy")
         );
+        // Report-only cannot carry an enforced directive: two headers, frame-ancestors enforced.
         let report: Vec<&str> = header_of(&response, "content-security-policy-report-only");
         let nonce: String = report[0]
             .strip_prefix("script-src 'self' 'nonce-")
@@ -365,8 +415,78 @@ mod tests {
         let second: Response = get_path(&app, "/").await;
         let a: Vec<&str> = header_of(&first, "content-security-policy");
         let b: Vec<&str> = header_of(&second, "content-security-policy");
-        assert_eq!("frame-ancestors 'none'", a[0]);
-        assert_ne!(a[1], b[1]);
+        assert_eq!(1, a.len());
+        assert!(a[0].ends_with("; frame-ancestors 'none'"));
+        assert_ne!(a[0], b[0]);
+    }
+
+    async fn enforced(site: &str, ours: &str) -> Vec<String> {
+        let policy: ContentSecurityPolicy = ContentSecurityPolicy::new(CspMode::Enforce)
+            .directive("default-src", "'self'")
+            .directive("frame-ancestors", site);
+        let app: Router = app(SecurityHeaders::new()
+            .frame_ancestors(ours)
+            .content_security_policy(policy));
+        let response: Response = get_path(&app, "/").await;
+        header_of(&response, "content-security-policy")
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_enforced_policy_without_frame_ancestors_gets_ours_in_one_header() {
+        let policy: ContentSecurityPolicy =
+            ContentSecurityPolicy::new(CspMode::Enforce).directive("default-src", "'self'");
+        let app: Router = app(SecurityHeaders::new().content_security_policy(policy));
+        let response: Response = get_path(&app, "/").await;
+        assert_eq!(
+            vec!["default-src 'self'; frame-ancestors 'none'"],
+            header_of(&response, "content-security-policy")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sites_own_frame_ancestors_never_loosens_the_merge() {
+        // Ours is 'none' (default): ours wins, one header.
+        assert_eq!(
+            vec!["default-src 'self'; frame-ancestors 'none'"],
+            enforced("https://a.example", "'none'").await
+        );
+        // Site 'none' is stricter than ours: the site's stays, one header.
+        assert_eq!(
+            vec!["default-src 'self'; frame-ancestors 'none'"],
+            enforced("'none'", "'self'").await
+        );
+        // Same sources in another order: one header.
+        assert_eq!(
+            vec!["default-src 'self'; frame-ancestors 'self' https://a.example"],
+            enforced("'self' https://a.example", "https://a.example 'self'").await
+        );
+        // Anything else cannot be intersected as text: both stay enforced, as before the merge.
+        assert_eq!(
+            vec![
+                "frame-ancestors 'self'",
+                "default-src 'self'; frame-ancestors https://a.example"
+            ],
+            enforced("https://a.example", "'self'").await
+        );
+    }
+
+    #[tokio::test]
+    async fn a_report_only_policy_keeps_frame_ancestors_enforced_in_its_own_header() {
+        let policy: ContentSecurityPolicy =
+            ContentSecurityPolicy::new(CspMode::ReportOnly).directive("default-src", "'self'");
+        let app: Router = app(SecurityHeaders::new().content_security_policy(policy));
+        let response: Response = get_path(&app, "/").await;
+        assert_eq!(
+            vec!["frame-ancestors 'none'"],
+            header_of(&response, "content-security-policy")
+        );
+        assert_eq!(
+            vec!["default-src 'self'"],
+            header_of(&response, "content-security-policy-report-only")
+        );
     }
 
     #[tokio::test]
