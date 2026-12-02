@@ -192,10 +192,9 @@ async fn a_page_renders_and_links_its_stylesheet_by_its_hashed_url() {
 #[tokio::test]
 async fn a_declared_smart_app_banner_is_in_every_pages_head_with_its_own_url() {
     let root: PathBuf = built_site("smart-app-banner");
-    let banner: SmartAppBanner =
-        SmartAppBanner::new("123456789")
-            .with_app_clip_bundle_id("com.fixture.app.Clip")
-            .with_app_clip_card();
+    let banner: SmartAppBanner = SmartAppBanner::new("123456789")
+        .with_app_clip_bundle_id("com.fixture.app.Clip")
+        .with_app_clip_card();
     let pages: Pages = Pages::new().static_page(PageTemplateData::new("home", "Home", "/"), ());
     let router: Router = site_router_with(
         &root,
