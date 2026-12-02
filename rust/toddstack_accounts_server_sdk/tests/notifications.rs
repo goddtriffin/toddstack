@@ -541,3 +541,20 @@ async fn a_public_client_cannot_ask_for_friends_of() {
     assert!(matches!(error, Error::Config(_)), "{error:?}");
     assert_eq!(0, seen.lock().unwrap().len());
 }
+
+#[tokio::test]
+async fn a_send_carries_expires_at_only_when_set() {
+    let (issuer, seen) = service(vec![(202, DONE), (202, DONE)]).await;
+    let accounts: Accounts = accounts(&issuer, Some("s3cret"));
+    let mut n: Notification = notification(Some("k1"));
+    accounts.send_notification(&n).await.unwrap();
+    n.expires_at = Some("2026-12-02T08:00:00Z".parse().unwrap());
+    accounts.send_notification(&n).await.unwrap();
+    let requests: Vec<String> = seen.lock().unwrap().clone();
+    assert!(!requests[0].contains("expires_at"), "{}", requests[0]);
+    assert!(
+        requests[1].contains(r#""expires_at":"2026-12-02T08:00:00Z""#),
+        "{}",
+        requests[1]
+    );
+}
