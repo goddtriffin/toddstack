@@ -883,7 +883,21 @@ async fn a_server_sends_the_strict_security_headers_by_default() {
         vec!["frame-ancestors 'none'"],
         header_values(&page, "content-security-policy")
     );
-    assert_eq!(1, header_values(&page, "permissions-policy").len());
+    assert_eq!(
+        vec!["strict-origin-when-cross-origin"],
+        header_values(&page, "referrer-policy")
+    );
+    assert_eq!(
+        vec!["camera=(), microphone=(), geolocation=(), payment=(), usb=()"],
+        header_values(&page, "permissions-policy")
+    );
+
+    let missing: Response = get(&router, "/no-such-page").await;
+    assert_eq!(
+        vec!["nosniff"],
+        header_values(&missing, "x-content-type-options")
+    );
+    assert_eq!(vec!["DENY"], header_values(&missing, "x-frame-options"));
 
     let api: Response = get(&router, "/api/v1/health").await;
     assert_eq!(

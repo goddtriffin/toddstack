@@ -13,7 +13,12 @@ Earlier releases are described in the git history and the README.
 
 Override before upgrading if your site:
 - is embedded by another site (itch.io, an iframe): it would stop loading in the frame. Set `frame_ancestors`.
-- uses the camera, microphone, geolocation, payment or USB: the browser would now deny them. Set `permissions_policy`.
+- uses the camera, microphone, geolocation, payment or USB: the browser would now deny them. Set `permissions_policy`
+  (for example `geolocation=(self)` for a site that asks for the visitor's location).
+- already sets `Referrer-Policy`, `Permissions-Policy` or a `Content-Security-Policy` in its own layer: webserver-base's
+  layer wraps the whole router, so its `Referrer-Policy` and `Permissions-Policy` replace yours, and a second
+  `Content-Security-Policy` header (`frame-ancestors 'none'`) is added. Move your values into `SecurityHeaders`
+  (`referrer_policy`, `permissions_policy`, `content_security_policy`) and delete your layer.
 
 ```rust
 // Embedded by itch.io, and uses the microphone. Start from the defaults, change only what the site needs.
