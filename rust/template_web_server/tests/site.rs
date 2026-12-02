@@ -8,7 +8,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
-use template_web_server::{Settings, web_server};
+use template_web_server::{Settings, release, web_server};
 use tower::ServiceExt;
 use webserver_base::Environment;
 use webserver_base::analytics::AnalyticsConfig;
@@ -25,6 +25,7 @@ fn router() -> Router {
         sentry_browser_dsn: String::from(
             "https://abc123@o4504844394627072.ingest.sentry.io/4504862450515968",
         ),
+        release: release("Template Web Server", None),
     };
     let server: WebServer = WebServer::new("127.0.0.1", 0, Environment::Local).root_dir(BIN);
 
@@ -111,4 +112,31 @@ async fn every_route_the_layout_depends_on_is_served() {
         let actual: StatusCode = get(&router, path).await.status();
         assert_eq!(expected, actual, "{path}");
     }
+}
+
+#[test]
+fn a_release_names_the_site_and_this_crates_version() {
+    let version: &str = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        release("5D Checkers", None),
+        format!("5d-checkers-server@{version}")
+    );
+    assert_eq!(
+        release("Scribble Jump", None),
+        format!("scribble-jump-server@{version}")
+    );
+    assert_eq!(
+        release("5D Checkers", Some("5dcheckers")),
+        format!("5dcheckers-server@{version}")
+    );
+}
+
+#[tokio::test]
+async fn the_page_carries_the_same_release_the_server_reports() {
+    let html: String = text(get(&router(), "/").await).await;
+    let expected: String = release("Template Web Server", None);
+    assert!(
+        html.contains(&expected),
+        "the page names release `{expected}`:\n{html}"
+    );
 }
