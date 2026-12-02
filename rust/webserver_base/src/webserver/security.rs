@@ -107,6 +107,15 @@ impl ContentSecurityPolicy {
     ///   server's goes back into its own header and the browser intersects the two, as before.
     fn template(&self, frame_ancestors: &str, merge: bool) -> (String, bool) {
         let ours: &str = frame_ancestors.trim();
+        // A `;` or `,` in any name, value or report URI could smuggle in a directive or a second
+        // policy ahead of ours, so such a policy is never merged.
+        let smuggles = |text: &str| text.contains([';', ',']);
+        let merge: bool = merge
+            && !self
+                .directives
+                .iter()
+                .any(|(name, value): &(String, String)| smuggles(name) || smuggles(value))
+            && !self.report_uri.as_deref().is_some_and(smuggles);
         let mut separate: bool = !merge;
         let mut parts: Vec<String> = Vec::new();
         let mut seen: bool = false;
@@ -228,13 +237,11 @@ impl SecurityHeaders {
     }
 }
 
-/// Whether two `frame-ancestors` source lists name the same sources, in any order.
+/// Whether two `frame-ancestors` source lists name the same sources, in any order. Sources are
+/// compared exactly: CSP paths are case-sensitive.
 fn same_sources(a: &str, b: &str) -> bool {
-    let set = |text: &str| -> BTreeSet<String> {
-        text.split_whitespace()
-            .map(str::to_ascii_lowercase)
-            .collect()
-    };
+    let set =
+        |text: &str| -> BTreeSet<String> { text.split_whitespace().map(str::to_owned).collect() };
     set(a) == set(b)
 }
 
@@ -471,6 +478,33 @@ mod tests {
             ],
             enforced("https://a.example", "'self'").await
         );
+    }
+
+    #[tokio::test]
+    async fn source_paths_are_compared_case_sensitively() {
+        assert_eq!(
+            vec![
+                "frame-ancestors https://a.example/x",
+                "default-src 'self'; frame-ancestors https://a.example/X"
+            ],
+            enforced("https://a.example/X", "https://a.example/x").await
+        );
+    }
+
+    #[tokio::test]
+    async fn a_semicolon_or_comma_in_the_policy_is_never_merged() {
+        for smuggled in ["'self'; frame-ancestors *", "'self', frame-ancestors *"] {
+            let policy: ContentSecurityPolicy =
+                ContentSecurityPolicy::new(CspMode::Enforce).directive("default-src", smuggled);
+            let app: Router = app(SecurityHeaders::new().content_security_policy(policy));
+            let response: Response = get_path(&app, "/").await;
+            let headers: Vec<&str> = header_of(&response, "content-security-policy");
+            assert!(
+                headers.contains(&"frame-ancestors 'none'"),
+                "{smuggled}: {headers:?}"
+            );
+            assert_eq!(2, headers.len(), "{smuggled}: {headers:?}");
+        }
     }
 
     #[tokio::test]
