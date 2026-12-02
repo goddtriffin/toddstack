@@ -24,8 +24,8 @@ use crate::assets::generate::generate_static_assets_in;
 use crate::assets::{CacheBuster, CacheBusterError, Phase};
 use crate::environment::Environment;
 use crate::templates::{
-    BaseTemplateData, BaseTemplateDataParams, Fallback, PageTemplateData, SiteEntity, SmartAppBanner,
-    ThemeColor,
+    BaseTemplateData, BaseTemplateDataParams, Fallback, PageTemplateData, SiteEntity,
+    SmartAppBanner, ThemeColor,
 };
 
 use crate::templates::TemplateError;
@@ -206,7 +206,9 @@ async fn a_declared_smart_app_banner_is_in_every_pages_head_with_its_own_url() {
     .expect("the built site boots");
 
     let body: String = text(get(&router, "/").await).await;
-    let expected: &str = r#"<meta name="apple-itunes-app" content="app-id=123456789, app-clip-bundle-id=com.fixture.app.Clip, app-argument=https://fixture.example/">"#;
+    // Handlebars escapes `=` as `&#x3D;`; the browser decodes it, and keeping the escaping is what
+    // stops a quote in a page URL from breaking out of the attribute.
+    let expected: &str = r#"<meta name="apple-itunes-app" content="app-id&#x3D;123456789, app-clip-bundle-id&#x3D;com.fixture.app.Clip, app-argument&#x3D;https://fixture.example/">"#;
     assert!(body.contains(expected), "{body}");
 }
 

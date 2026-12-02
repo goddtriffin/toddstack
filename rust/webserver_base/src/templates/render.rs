@@ -120,6 +120,9 @@ where
         app: A,
     ) -> Result<Self, TemplateError> {
         let canonical_url: String = format!("{}{}", base.base_url(), page.page_url());
+        let smart_app_banner: Option<String> = base
+            .smart_app_banner()
+            .map(|banner: &SmartAppBanner| banner.content(&canonical_url));
         let social_image: &str = page.social_image().unwrap_or_else(|| base.social_image());
         let social_image_url: String = absolute_asset(base.base_url(), social_image, cache_buster);
 
@@ -171,9 +174,7 @@ where
             preconnect,
             copyright_end: i32::from(Timestamp::now().to_zoned_datetime(TimeZone::UTC).year()),
 
-            smart_app_banner: base
-                .smart_app_banner()
-                .map(|banner: &SmartAppBanner| banner.content(&canonical_url)),
+            smart_app_banner,
 
             color_scheme: base.theme_color().color_scheme(),
             theme_colors: base.theme_color().tags(),
@@ -501,8 +502,9 @@ mod tests {
         let cache: BTreeMap<String, String> = BTreeMap::new();
         let page: PageTemplateData = PageTemplateData::new("play", "Play", "/play");
 
+        let plain: BaseTemplateData = base();
         let without: TemplateData<'_, ()> =
-            TemplateData::assemble(&base(), &page, None, Environment::Local, &cache, ())
+            TemplateData::assemble(&plain, &page, None, Environment::Local, &cache, ())
                 .expect("assembles");
         assert_eq!(None, without.smart_app_banner);
 
