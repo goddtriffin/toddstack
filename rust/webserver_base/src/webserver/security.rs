@@ -108,9 +108,11 @@ impl ContentSecurityPolicy {
     fn template(&self, frame_ancestors: &str, merge: bool) -> (String, bool) {
         let ours: &str = frame_ancestors.trim();
         // A `;` or `,` in any name, value or report URI could smuggle in a directive or a second
-        // policy ahead of ours, so such a policy is never merged.
-        let smuggles = |text: &str| text.contains([';', ',']);
+        // policy ahead of ours, and a control character hides a name from the match below until
+        // `clean` strips it, so such a policy is never merged.
+        let smuggles = |text: &str| text.contains([';', ',']) || text.chars().any(char::is_control);
         let merge: bool = merge
+            && !smuggles(ours)
             && !self
                 .directives
                 .iter()
@@ -505,6 +507,17 @@ mod tests {
             );
             assert_eq!(2, headers.len(), "{smuggled}: {headers:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_control_character_in_a_directive_name_is_never_merged() {
+        let policy: ContentSecurityPolicy =
+            ContentSecurityPolicy::new(CspMode::Enforce).directive("frame-ancestors\u{1}", "*");
+        let app: Router = app(SecurityHeaders::new().content_security_policy(policy));
+        let response: Response = get_path(&app, "/").await;
+        let headers: Vec<&str> = header_of(&response, "content-security-policy");
+        assert!(headers.contains(&"frame-ancestors 'none'"), "{headers:?}");
+        assert_eq!(2, headers.len(), "{headers:?}");
     }
 
     #[tokio::test]
