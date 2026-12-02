@@ -32,7 +32,7 @@ published() { # registry name version [fresh] -> exit 0 if that version is on th
   case $1 in
     crate) curl -fsS -A "$UA" "https://crates.io/api/v1/crates/$2/$3" >/dev/null 2>&1 ;;
     jsr) curl -fsS "https://jsr.io/$2/meta.json$bust" | grep -q "\"$3\"" ;;
-    npm) [[ -n $(npm view "${online[@]}" "$2@$3" version 2>/dev/null) ]] ;;
+    npm) [[ -n $(npm view ${online[@]+"${online[@]}"} "$2@$3" version 2>/dev/null) ]] ;;
   esac
 }
 verified() { # registry name version -> like published, but retries a missing version (CDN caches: jsr 60s, npm 5m)
