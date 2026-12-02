@@ -18,6 +18,7 @@ pub(super) struct Reply {
     headers: Vec<(&'static str, &'static str)>,
     body: &'static str,
     delay: Duration,
+    body_delay: Duration,
 }
 
 impl Reply {
@@ -27,6 +28,7 @@ impl Reply {
             headers: Vec::new(),
             body: "",
             delay: Duration::ZERO,
+            body_delay: Duration::ZERO,
         }
     }
 
@@ -36,11 +38,24 @@ impl Reply {
             headers: Vec::new(),
             body,
             delay: Duration::ZERO,
+            body_delay: Duration::ZERO,
         }
+    }
+
+    pub(super) const fn body(mut self, body: &'static str) -> Self {
+        self.body = body;
+        self
     }
 
     pub(super) fn header(mut self, name: &'static str, value: &'static str) -> Self {
         self.headers.push((name, value));
+        self
+    }
+
+    /// Sends the headers and the first half of the body at once, then the rest
+    /// after `delay`: a response whose headers arrive long before its body ends.
+    pub(super) const fn body_after(mut self, delay: Duration) -> Self {
+        self.body_delay = delay;
         self
     }
 
@@ -73,11 +88,29 @@ impl FakeUpstream {
                     };
                     async move {
                         tokio::time::sleep(reply.delay).await;
-                        let mut response: Response = (
-                            StatusCode::from_u16(reply.status).expect("a status"),
-                            reply.body,
-                        )
-                            .into_response();
+                        let status: StatusCode =
+                            StatusCode::from_u16(reply.status).expect("a status");
+                        let mut response: Response = if reply.body_delay.is_zero() {
+                            (status, reply.body).into_response()
+                        } else {
+                            let (head, tail) = reply.body.split_at(reply.body.len() / 2);
+                            let delay: Duration = reply.body_delay;
+                            let chunks =
+                                futures_util::stream::unfold(0_u8, move |step| async move {
+                                    match step {
+                                        0 => Some((
+                                            Ok::<_, std::convert::Infallible>(head.as_bytes()),
+                                            1,
+                                        )),
+                                        1 => {
+                                            tokio::time::sleep(delay).await;
+                                            Some((Ok(tail.as_bytes()), 2))
+                                        }
+                                        _ => None,
+                                    }
+                                });
+                            (status, axum::body::Body::from_stream(chunks)).into_response()
+                        };
                         for (name, value) in reply.headers {
                             response.headers_mut().insert(
                                 HeaderName::from_static(name),

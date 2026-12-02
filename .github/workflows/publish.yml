@@ -70,3 +70,6 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
           GH_TOKEN: ${{ github.token }}
+      # Safety net: every version on main must now be on its registry, or this run fails loudly.
+      - if: always()
+        run: scripts/publish.sh verify

@@ -2,6 +2,11 @@
 
 Earlier releases are described in the git history and the README.
 
+## 0.5.3
+
+- Fix: the `/script` relay's `http_client_*` duration now covers the whole call, including reading the body, not just
+  the time to the response headers. A retried attempt still ends with its own response.
+
 ## 0.5.2
 
 - New: `BaseTemplateData::with_smart_app_banner(SmartAppBanner)` emits `<meta name="apple-itunes-app">` (`app-id`,
