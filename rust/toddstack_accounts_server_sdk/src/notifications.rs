@@ -88,6 +88,10 @@ pub struct Notification {
     /// blocked the other. Otherwise the push goes out plain, with no sender.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sender_sub: Option<String>,
+    /// After this the item counts as read everywhere (it stays listed). Must
+    /// be in the future when you send, else the service answers 400.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<jiff::Timestamp>,
 }
 
 impl Notification {
@@ -104,6 +108,7 @@ impl Notification {
             collapse_key: None,
             idempotency_key: None,
             sender_sub: None,
+            expires_at: None,
         }
     }
 }

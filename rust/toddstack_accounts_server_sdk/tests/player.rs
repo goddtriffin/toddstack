@@ -466,3 +466,74 @@ async fn a_blank_profile_lookup_is_not_found_without_a_request() {
     }
     assert!(fake.requests().is_empty());
 }
+
+#[tokio::test]
+async fn read_all_sends_the_cutoff_or_nothing_and_reads_the_counts() {
+    let fake: Fake = Fake::start(|_, _| {
+        ok(&json!({ "marked": 4, "unread": { "project": 1, "account": 2, "total": 3 } }))
+    })
+    .await;
+    let accounts: Accounts = accounts(&fake.issuer, Some("s3cret"));
+    let player = accounts.player(SUB).unwrap();
+    let before: jiff::Timestamp = "2026-12-01T10:00:00Z".parse().unwrap();
+    let answer = player.read_all(Some(before)).await.unwrap();
+    player.read_all(None).await.unwrap();
+    assert_eq!(4, answer.marked);
+    assert_eq!(3, answer.unread.total);
+    assert_eq!(2, answer.unread.account);
+    let seen: Vec<Seen> = fake.requests();
+    assert_eq!(2, seen.len());
+    for s in &seen {
+        assert_eq!("POST", s.method);
+        assert_eq!(format!("/api/v1/players/{SUB}/inbox/read-all"), s.target);
+    }
+    assert_eq!(
+        json!({ "before": "2026-12-01T10:00:00Z" }),
+        serde_json::from_str::<Value>(&seen[0].body).unwrap()
+    );
+    assert!(seen[1].body.is_empty(), "{:?}", seen[1].body);
+}
+
+#[tokio::test]
+async fn inbox_paging_sends_limit_and_an_encoded_cursor_and_reads_the_next_one() {
+    let fake: Fake = Fake::start(|_, _| {
+        ok(&json!({
+            "items": [{
+                "id": "i1", "client_id": null, "from": null, "from_username": null, "kind": "k",
+                "title": "t", "body": "", "url": null, "created_at": "2026-12-01T09:00:00Z",
+                "read_at": null, "expires_at": "2026-12-02T08:00:00Z",
+            }],
+            "unread": { "project": 1, "account": 0, "total": 1 },
+            "next_cursor": "abc_-",
+        }))
+    })
+    .await;
+    let accounts: Accounts = accounts(&fake.issuer, Some("s3cret"));
+    let player = accounts.player(SUB).unwrap();
+    let page = player.inbox_page(1, Some("a b+c")).await.unwrap();
+    assert_eq!(Some(String::from("abc_-")), page.next_cursor);
+    assert_eq!(
+        Some("2026-12-02T08:00:00Z".parse().unwrap()),
+        page.items[0].expires_at
+    );
+    assert_eq!(
+        format!("/api/v1/players/{SUB}/inbox?limit=1&before=a+b%2Bc"),
+        only(&fake).target
+    );
+}
+
+#[tokio::test]
+async fn an_event_sends_expires_at_only_when_set() {
+    let fake: Fake = Fake::start(|_, _| (202, json!({ "delivered": 0 }).to_string())).await;
+    let accounts: Accounts = accounts(&fake.issuer, Some("s3cret"));
+    let player = accounts.player(SUB).unwrap();
+    let mut event: Event = Event::default();
+    player.post_event(&event, "k1").await.unwrap();
+    event.expires_at = Some("2026-12-02T08:00:00Z".parse().unwrap());
+    player.post_event(&event, "k2").await.unwrap();
+    let seen: Vec<Seen> = fake.requests();
+    let first: Value = serde_json::from_str(&seen[0].body).unwrap();
+    let second: Value = serde_json::from_str(&seen[1].body).unwrap();
+    assert!(first.get("expires_at").is_none(), "{first}");
+    assert_eq!(json!("2026-12-02T08:00:00Z"), second["expires_at"]);
+}

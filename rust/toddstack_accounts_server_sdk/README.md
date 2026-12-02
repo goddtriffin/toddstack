@@ -147,7 +147,7 @@ player.report(&other, Reason::Harassment, None).await?;
 ```
 
 Also `relationships(&[..])`, `relationship(sub)`, `requests()`, `accept`, `decline`, `cancel`, `remove`, `block`,
-`unblock`, `blocks()`, `inbox(limit)`, `mark_read(id)`, `mutes()`, `mute(kind)`, `unmute(kind)` (`ALL_KINDS` is every kind)
+`unblock`, `blocks()`, `inbox(limit)`, `inbox_page(limit, before)`, `read_all(before)`, `mark_read(id)`, `mutes()`, `mute(kind)`, `unmute(kind)` (`ALL_KINDS` is every kind)
 and `set_time_zone(tz)`. `accounts.report_as_player(&PlayerReport { reporter_sub, .. })` is the report with its
 `reporter_sub`.
 
@@ -236,7 +236,7 @@ is stored (the config needs its client secret, and the player's `friends` scope 
 (`FriendsAuth::access_token`, forwarded with `Friends`) still works but is deprecated.
 
 ```toml
-toddstack-accounts-server-sdk = { version = "0.10", features = ["axum"] }
+toddstack-accounts-server-sdk = { version = "0.11", features = ["axum"] }
 ```
 
 ```rust
@@ -456,6 +456,8 @@ derive from it. `http` is accepted only for `127.0.0.1`, `localhost` and `::1`; 
 **Issuer match:** the issuer must exactly match the local server's `ACCOUNTS_BASE_URL`. If you run accounts on `http://localhost:8790` (needed for passkeys), use `toddgriffin_at("http://localhost:8790", ..)`, not the `127.0.0.1` default.
 
 ## Added
+
+**0.11.0** (additive, nothing breaks; accounts-service 0.3.0 and 0.4.0): `Player::read_all(before: Option<jiff::Timestamp>) -> ReadAll { marked, unread }` (`POST /inbox/read-all`; friend requests stay unread). `expires_at: Option<jiff::Timestamp>` on `Event` and `Notification` (skipped when `None`; must be in the future, else 400); `InboxItem::expires_at`. Inbox paging: `Player::inbox_page(limit, before: Option<&str>)` and `Inbox::next_cursor` (opaque; `None` at the end); `inbox(limit)` is unchanged. `jiff` gains its `serde` feature.
 
 **0.10.1** (adds two accessors, nothing breaks): `Event::via_client()` (`friend_request.created`: the client id that made the request, or `None`) and `Event::settled_requests()` (`friendship.created`: the requests it settles, as `SettledRequest { from_sub, to_sub, via_client }`; both when mutual, empty when none was pending or the service is older).
 

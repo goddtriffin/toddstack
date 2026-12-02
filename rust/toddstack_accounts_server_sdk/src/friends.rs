@@ -99,6 +99,10 @@ pub struct Event {
     /// Only these friends (`sub`s); all friends who use your app if None.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recipients: Option<Vec<String>>,
+    /// After this the item counts as read everywhere (it stays listed). Must
+    /// be in the future when you post, else the service answers 400.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<jiff::Timestamp>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -117,6 +121,10 @@ pub struct InboxItem {
     pub url: Option<String>,
     pub created_at: String,
     pub read_at: Option<String>,
+    /// When the item stops counting as unread; `None` when it never expires
+    /// (and from a service older than expiry).
+    #[serde(default)]
+    pub expires_at: Option<jiff::Timestamp>,
 }
 
 /// Unread inbox counts.
@@ -138,6 +146,20 @@ pub struct Inbox {
     /// `None` from a service older than the counts.
     #[serde(default)]
     pub unread: Option<Unread>,
+    /// Pass to [`crate::player::Player::inbox_page`] as `before` for the next
+    /// (older) page. `None` on the last page, and from a service older than
+    /// paging. Opaque: never build or parse one.
+    #[serde(default)]
+    pub next_cursor: Option<String>,
+}
+
+/// What [`crate::player::Player::read_all`] answers.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ReadAll {
+    /// How many items it marked read.
+    pub marked: u64,
+    /// The unread counts after, the same as the inbox's.
+    pub unread: Unread,
 }
 
 /// What posting an event did.
@@ -803,6 +825,7 @@ mod tests {
                     url: None,
                     created_at: String::from("2026-11-15T10:00:00Z"),
                     read_at: None,
+                    expires_at: None,
                 },
                 InboxItem {
                     id: String::from("i2"),
@@ -815,6 +838,7 @@ mod tests {
                     url: None,
                     created_at: String::from("2026-11-15T11:00:00Z"),
                     read_at: None,
+                    expires_at: None,
                 },
             ],
             unread: Some(Unread {
@@ -822,6 +846,7 @@ mod tests {
                 account: 1,
                 total: 2,
             }),
+            next_cursor: None,
         };
         let actual: Inbox = serde_json::from_value(json!({
             "items": [

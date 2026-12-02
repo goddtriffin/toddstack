@@ -36,8 +36,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::friends::{
-    ALL_KINDS, Blocks, Event, EventResult, Inbox, MAX_RELATIONSHIPS_PER_CALL, Person, Relationship,
-    Requests, Sent, is_valid_id,
+    ALL_KINDS, Blocks, Event, EventResult, Inbox, MAX_RELATIONSHIPS_PER_CALL, Person, ReadAll,
+    Relationship, Requests, Sent, is_valid_id,
 };
 use crate::report::{PlayerReport, Reason};
 use crate::retry::{self, RetryPolicy};
@@ -556,8 +556,36 @@ impl Player<'_> {
     /// # Errors
     /// As for [`Player::friends`].
     pub async fn inbox(&self, limit: u32) -> Result<Inbox> {
+        self.inbox_page(limit, None).await
+    }
+
+    /// One page of the inbox: up to `limit` items (1 to 200) strictly older
+    /// than the `before` cursor, or the newest when it is `None`. Pass the
+    /// previous page's [`Inbox::next_cursor`] as `before`; a `None` cursor
+    /// there means the end. `unread` always counts the whole inbox.
+    ///
+    /// # Errors
+    /// A cursor the service didn't issue (400), or as for [`Player::friends`].
+    pub async fn inbox_page(&self, limit: u32, before: Option<&str>) -> Result<Inbox> {
+        let mut path: String = format!("/inbox?limit={limit}");
+        if let Some(before) = before {
+            path.push_str("&before=");
+            path.extend(url::form_urlencoded::byte_serialize(before.as_bytes()));
+        }
+        read(self.call(reqwest::Method::GET, &path, None).await?)
+    }
+
+    /// Marks read every unread item of your project and the account-level
+    /// ones created at or before `before` (now when `None`), except friend
+    /// requests, which stay unread until answered. Idempotent. Answers how
+    /// many it marked and the unread counts after, so your badge agrees.
+    ///
+    /// # Errors
+    /// As for [`Player::friends`].
+    pub async fn read_all(&self, before: Option<jiff::Timestamp>) -> Result<ReadAll> {
+        let body: Option<Value> = before.map(|at| json!({ "before": at.to_string() }));
         read(
-            self.call(reqwest::Method::GET, &format!("/inbox?limit={limit}"), None)
+            self.call(reqwest::Method::POST, "/inbox/read-all", body)
                 .await?,
         )
     }
