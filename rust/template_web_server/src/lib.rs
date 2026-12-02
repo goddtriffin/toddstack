@@ -16,8 +16,7 @@ use webserver_base::webserver::{FrontendParams, Pages, WebServer, WebServerError
 /// site comes from `TWS_RELEASE_NAME` when set, else from `project`: lowercased,
 /// every run of other characters becoming one `-` (`Scribble Jump` becomes
 /// `scribble-jump`). The version is this crate's own, so bump it with every
-/// change. The browser reports the same string, with `-browser` in place of
-/// `-server`.
+/// change. The browser reports the same string.
 #[must_use]
 pub fn release(project: &str, name: Option<&str>) -> String {
     let site: String = name.map_or_else(|| slug(project), slug);
