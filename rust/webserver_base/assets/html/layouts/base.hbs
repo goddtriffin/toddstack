@@ -190,7 +190,9 @@
 </head>
 
 <body>
-  {{> body}}
+{{! Column 0 on purpose: Handlebars indents every line of an indented partial,
+    which would corrupt <textarea> and <pre> text. }}
+{{> body}}
 
   {{! Scripts }}
   {{#each scripts}}
