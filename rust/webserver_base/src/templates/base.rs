@@ -557,9 +557,8 @@ mod tests {
     #[test]
     fn the_smart_app_banner_is_absent_until_declared() {
         let expected: Option<SmartAppBanner> = None;
-        let actual: Option<SmartAppBanner> = BaseTemplateData::new(params())
-            .smart_app_banner()
-            .cloned();
+        let actual: Option<SmartAppBanner> =
+            BaseTemplateData::new(params()).smart_app_banner().cloned();
         assert_eq!(expected, actual);
 
         let expected: Option<SmartAppBanner> = Some(SmartAppBanner::new("42"));

@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 /// every page. Safari ignores the tag on other browsers and platforms.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmartAppBanner {
-    app_id: String,
-    app_clip_bundle_id: Option<String>,
-    app_argument: Option<String>,
+    id: String,
+    clip_bundle_id: Option<String>,
+    argument: Option<String>,
 }
 
 impl SmartAppBanner {
@@ -18,16 +18,16 @@ impl SmartAppBanner {
     #[must_use]
     pub fn new(app_id: impl Into<String>) -> Self {
         Self {
-            app_id: app_id.into(),
-            app_clip_bundle_id: None,
-            app_argument: None,
+            id: app_id.into(),
+            clip_bundle_id: None,
+            argument: None,
         }
     }
 
     /// Adds the App Clip's bundle id, so Safari shows the App Clip card.
     #[must_use]
     pub fn with_app_clip_bundle_id(mut self, bundle_id: impl Into<String>) -> Self {
-        self.app_clip_bundle_id = Some(bundle_id.into());
+        self.clip_bundle_id = Some(bundle_id.into());
         self
     }
 
@@ -37,20 +37,20 @@ impl SmartAppBanner {
     /// where the reader was; a fixed value is rarely what you want.
     #[must_use]
     pub fn with_app_argument(mut self, app_argument: impl Into<String>) -> Self {
-        self.app_argument = Some(app_argument.into());
+        self.argument = Some(app_argument.into());
         self
     }
 
     /// The `content` of the meta tag for the page at `canonical_url`.
     #[must_use]
     pub fn content(&self, canonical_url: &str) -> String {
-        let mut content: String = format!("app-id={}", self.app_id);
-        if let Some(bundle_id) = &self.app_clip_bundle_id {
-            content.push_str(&format!(", app-clip-bundle-id={bundle_id}"));
+        let mut parts: Vec<String> = vec![format!("app-id={}", self.id)];
+        if let Some(bundle_id) = &self.clip_bundle_id {
+            parts.push(format!("app-clip-bundle-id={bundle_id}"));
         }
-        let argument: &str = self.app_argument.as_deref().unwrap_or(canonical_url);
-        content.push_str(&format!(", app-argument={argument}"));
-        content
+        let argument: &str = self.argument.as_deref().unwrap_or(canonical_url);
+        parts.push(format!("app-argument={argument}"));
+        parts.join(", ")
     }
 }
 
