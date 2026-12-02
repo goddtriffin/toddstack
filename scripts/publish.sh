@@ -3,6 +3,7 @@
 # Idempotent: a version already published is skipped, so re-running (or CI on an unrelated push) changes nothing.
 #
 #   scripts/publish.sh          publish (CI does this on main, with trusted publishing: no tokens)
+#   scripts/publish.sh verify   fail loudly if a library's version on main is not on its registry (CI runs it after publishing)
 #   scripts/publish.sh check    for PRs: fail if a library's files changed but its version is already published
 #
 # Libraries (registry, name, directory, version source, git tag prefix or - for none):
@@ -44,6 +45,15 @@ failed=0
 for lib in "${LIBS[@]}"; do
   read -r registry name dir manifest tag <<<"$lib"
   version=$(version_of "$manifest")
+  if [[ $MODE == verify ]]; then
+    if published "$registry" "$name" "$version"; then
+      echo "$registry $name $version: on the registry"
+    else
+      echo "::error::$name $version (from $manifest) is not on $registry: the publish did not happen"
+      failed=1
+    fi
+    continue
+  fi
   if [[ $MODE == check ]]; then
     base=$(git merge-base HEAD origin/main)
     if ! git diff --quiet "$base" HEAD -- "$dir" && published "$registry" "$name" "$version"; then

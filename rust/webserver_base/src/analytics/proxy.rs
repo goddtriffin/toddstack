@@ -219,18 +219,22 @@ async fn fetch_script(
     upstream: &str,
     policy: &RetryPolicy,
 ) -> Result<Script, StatusCode> {
-    let response: reqwest::Response =
-        match retry::get(client, upstream, policy, SCRIPT_TARGET, SCRIPT_ROUTE).await {
-            Ok(response) => response,
-            Err(error) => {
-                warn!("failed to fetch `{upstream}`: {error}");
-                return Err(StatusCode::BAD_GATEWAY);
-            }
-        };
+    // The last attempt's call stays open until the body is read, so the
+    // recorded duration is the whole call, not just the time to the headers.
+    let (outcome, call) = retry::get(client, upstream, policy, SCRIPT_TARGET, SCRIPT_ROUTE).await;
+    let response: reqwest::Response = match outcome {
+        Ok(response) => response,
+        Err(error) => {
+            call.finish(None, None);
+            warn!("failed to fetch `{upstream}`: {error}");
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+    };
 
     let status: StatusCode =
         StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     if !status.is_success() {
+        call.finish(Some(status.as_u16()), response.content_length());
         warn!("`{upstream}` answered {status}");
         return Err(status);
     }
@@ -246,12 +250,19 @@ async fn fetch_script(
     }
 
     match response.bytes().await {
-        Ok(body) => Ok(Script {
-            headers,
-            body,
-            fetched_at: Instant::now(),
-        }),
+        Ok(body) => {
+            call.finish(
+                Some(status.as_u16()),
+                Some(u64::try_from(body.len()).unwrap_or(u64::MAX)),
+            );
+            Ok(Script {
+                headers,
+                body,
+                fetched_at: Instant::now(),
+            })
+        }
         Err(error) => {
+            call.finish(None, None);
             warn!("failed to read `{upstream}`: {error}");
             Err(StatusCode::BAD_GATEWAY)
         }
@@ -510,6 +521,23 @@ mod tests {
         use crate::analytics::proxy::{relay_envelope, relay_event, relay_script};
         use crate::webserver::telemetry::handle;
 
+        /// A client that fails a hung test fast instead of hanging the suite.
+        fn test_client() -> reqwest::Client {
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .expect("a client")
+        }
+
+        fn sum(rendered: &str, series: &str, labels: &str) -> f64 {
+            let prefix: String = format!("{series}{{{labels}}} ");
+            rendered
+                .lines()
+                .find_map(|line: &str| line.strip_prefix(&prefix))
+                .and_then(|value: &str| value.parse().ok())
+                .unwrap_or(0.0)
+        }
+
         fn count(rendered: &str, series: &str, labels: &str) -> u64 {
             let prefix: String = format!("{series}{{{labels}}} ");
             rendered
@@ -526,7 +554,7 @@ mod tests {
         async fn a_script_fetch_is_recorded_as_an_outbound_call() {
             let _ = handle();
             let upstream: FakeUpstream = FakeUpstream::start(vec![Reply::status(410)]).await;
-            let _ = relay_script(&reqwest::Client::new(), &upstream.url).await;
+            let _ = relay_script(&test_client(), &upstream.url).await;
 
             let rendered: String = handle().render();
             let labels: &str = r#"target="analytics_script",route="/script",status="410""#;
@@ -542,12 +570,46 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_script_fetch_duration_covers_the_whole_body_read() {
+            let _ = handle();
+            let upstream: FakeUpstream = FakeUpstream::start(vec![
+                Reply::status(203)
+                    .body("0123456789")
+                    .body_after(std::time::Duration::from_millis(600)),
+            ])
+            .await;
+            let response = relay_script(&test_client(), &upstream.url).await;
+            assert_eq!(200, response.status().as_u16());
+
+            let rendered: String = handle().render();
+            let labels: &str = r#"target="analytics_script",route="/script",status="203""#;
+            // The headers arrive at once; only the body is slow.
+            assert!(
+                sum(
+                    &rendered,
+                    "http_client_request_duration_seconds_sum",
+                    labels
+                ) >= 0.5,
+                "{rendered}"
+            );
+            assert_eq!(
+                10,
+                count(
+                    &rendered,
+                    "http_client_response_body_size_bytes_sum",
+                    labels
+                ),
+                "{rendered}"
+            );
+        }
+
+        #[tokio::test]
         async fn a_plausible_event_is_recorded_with_its_request_size() {
             let _ = handle();
             let upstream: FakeUpstream = FakeUpstream::start(vec![Reply::status(451)]).await;
             let peer: SocketAddr = "203.0.113.7:5000".parse().expect("an address");
             let _ = relay_event(
-                &reqwest::Client::new(),
+                &test_client(),
                 &upstream.url,
                 &HeaderMap::new(),
                 peer,
@@ -577,7 +639,7 @@ mod tests {
         async fn a_sentry_envelope_is_recorded_and_an_unreachable_upstream_is_an_error() {
             let _ = handle();
             let upstream: FakeUpstream = FakeUpstream::start(vec![Reply::status(418)]).await;
-            let client: reqwest::Client = reqwest::Client::new();
+            let client: reqwest::Client = test_client();
             let _ = relay_envelope(&client, &upstream.url, Bytes::from_static(b"abc")).await;
             let _ = relay_envelope(&client, "http://127.0.0.1:9/envelope", Bytes::new()).await;
 

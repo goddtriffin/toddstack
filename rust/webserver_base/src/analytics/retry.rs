@@ -105,27 +105,29 @@ fn random() -> u64 {
 /// `GET url` under `policy`, recording every attempt (a retry is its own
 /// outbound call) as `target`, `route`. Returns the last outcome: a success, a final
 /// answer (any non-retryable status), or the last failure once attempts or
-/// the budget run out.
+/// the budget run out. Every attempt but the last is recorded here; the last
+/// one's [`OutboundCall`] comes back still running, so the caller finishes it
+/// once it has read the body and the duration covers the whole call.
 pub(crate) async fn get(
     client: &reqwest::Client,
     url: &str,
     policy: &RetryPolicy,
     target: &'static str,
     route: &'static str,
-) -> reqwest::Result<reqwest::Response> {
+) -> (reqwest::Result<reqwest::Response>, OutboundCall) {
     let started: Instant = Instant::now();
     let mut retry: u32 = 1;
     loop {
         let call: OutboundCall = OutboundCall::start(target, route);
         let outcome: reqwest::Result<reqwest::Response> =
             client.get(url).timeout(policy.attempt_timeout).send().await;
-        call.finish_with(&outcome);
         let Some(wait) = policy.delay(retry, &outcome) else {
-            return outcome;
+            return (outcome, call);
         };
         if started.elapsed() + wait > policy.budget {
-            return outcome;
+            return (outcome, call);
         }
+        call.finish_with(&outcome);
         tokio::time::sleep(wait).await;
         retry += 1;
     }
@@ -192,6 +194,7 @@ mod tests {
             "/script",
         )
         .await
+        .0
         .expect("an answer")
         .status()
         .as_u16()
