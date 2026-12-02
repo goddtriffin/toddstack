@@ -26,12 +26,25 @@ UA="toddstack-publish (github.com/goddtriffin/toddstack)"
 version_of() { # first `version = "x"` (TOML) or "version": "x" (JSON) in the file
   sed -nE 's/^version = "([^"]+)"/\1/p; s/^ *"version": "([^"]+)".*/\1/p' "$1" | head -1
 }
-published() { # registry name version -> exit 0 if that version is on the registry
+published() { # registry name version [fresh] -> exit 0 if that version is on the registry; fresh busts CDN caches
+  local bust="" online=()
+  if [[ ${4:-} == fresh ]]; then bust="?v=$3"; online=(--prefer-online); fi
   case $1 in
     crate) curl -fsS -A "$UA" "https://crates.io/api/v1/crates/$2/$3" >/dev/null 2>&1 ;;
-    jsr) curl -fsS "https://jsr.io/$2/meta.json" | grep -q "\"$3\"" ;;
-    npm) [[ -n $(npm view "$2@$3" version 2>/dev/null) ]] ;;
+    jsr) curl -fsS "https://jsr.io/$2/meta.json$bust" | grep -q "\"$3\"" ;;
+    npm) [[ -n $(npm view "${online[@]}" "$2@$3" version 2>/dev/null) ]] ;;
   esac
+}
+verified() { # registry name version -> like published, but retries a missing version (CDN caches: jsr 60s, npm 5m)
+  local wait try=1
+  [[ $1 == crate ]] && { published "$1" "$2" "$3"; return; } # cargo publish waits for the index: no retry
+  for wait in 10 20 40 80 120; do
+    published "$1" "$2" "$3" fresh && return 0
+    echo "$1 $2 $3: not visible yet (try $try of 6), retrying in ${wait}s" >&2
+    sleep "$wait"
+    try=$((try + 1))
+  done
+  published "$1" "$2" "$3" fresh
 }
 publish() { # registry name dir
   case $1 in
@@ -46,7 +59,7 @@ for lib in "${LIBS[@]}"; do
   read -r registry name dir manifest tag <<<"$lib"
   version=$(version_of "$manifest")
   if [[ $MODE == verify ]]; then
-    if published "$registry" "$name" "$version"; then
+    if verified "$registry" "$name" "$version"; then
       echo "$registry $name $version: on the registry"
     else
       echo "::error::$name $version (from $manifest) is not on $registry: the publish did not happen"
