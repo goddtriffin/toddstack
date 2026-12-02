@@ -478,6 +478,12 @@ Declare it once here rather than re-passing it in each page's `{{app}}`, and a
 shared partial can read it on any page. It is serialized at boot; data that
 cannot be is a boot panic, never a per-request one.
 
+`with_smart_app_banner(SmartAppBanner::new("123456789").with_app_clip_bundle_id("com.example.app.Clip"))`
+emits `<meta name="apple-itunes-app" content="app-id=123456789, app-clip-bundle-id=com.example.app.Clip, app-argument=…">`
+in every page's `<head>`, so Safari offers the app or its App Clip card. `app-argument` is the page's own
+canonical URL, so the app opens where the reader was; `with_app_argument(url)` fixes one value instead. The
+bundle id is optional. No call, no tag.
+
 A leading slash on `social_image` is stripped on the way in, so it keys into the
 cache-buster map exactly like the stylesheet and script paths beside it.
 
