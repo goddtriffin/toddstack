@@ -29,7 +29,7 @@ Diff against `main` and classify:
 | `rust/toddstack_accounts_server_sdk/**` (Rust `toddstack-accounts-server-sdk`) | Cargo bump in its own `Cargo.toml`, tag, release, crates.io publish by CI on merge |
 | `rust/toddstack_frontend_engine/**` (Rust `toddstack-frontend-engine`, including its `js/`) | Cargo bump in its own `Cargo.toml`, tag, release, crates.io publish by CI on merge |
 | `typescript/accounts/**` (TS `toddstack-accounts`, **frozen**: security fixes only) | PATCH bump of `deno.jsonc`, `package.json` and `version.ts` together (a test checks they agree), CI then publishes to JSR and npm on merge |
-| `rust/template_web_server/**` (the crate, its `html/`, `static/`, `Dockerfile`), `rust/Cargo.lock`, `Makefile` | the image steps: build, smoke test, push |
+| `rust/template_web_server/**` (the crate, its `html/`, `static/`, `Dockerfile`), `rust/Cargo.lock`, `Makefile` | the image steps: build, smoke test, push, **and a PATCH bump of `rust/template_web_server/Cargo.toml`** (its own version, never published): it is half of every site's Sentry release `<site>-server@<version>`, so an unbumped change ships under the old release |
 | any `README.md`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, other docs | nothing but the pull request |
 
 Then run only the steps those rows earn, **in the order below**, skipping the
