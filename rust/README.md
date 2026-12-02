@@ -104,7 +104,8 @@ own them.
 
 ## `WebServer`
 
-A server needs only a host, a port and an [`Environment`]. Everything else is
+A server needs only a host, a port and an [`Environment`]. Strict security
+headers and response compression are on by default; everything else is
 opt-in, so a sidecar serving one health check is a valid server.
 
 | method | effect |
