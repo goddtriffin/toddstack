@@ -87,6 +87,11 @@ const FIXED: &[(&str, &str, &str)] = &[
         "/api/v1/notifications/{id}",
         "GET /api/v1/notifications/{id}",
     ),
+    (
+        "POST",
+        "/api/v1/widgets/refresh",
+        "POST /api/v1/widgets/refresh",
+    ),
     ("POST", "/api/v1/friends-of", "POST /api/v1/friends-of"),
     (
         "GET",

@@ -284,6 +284,30 @@ impl Accounts {
         )
     }
 
+    /// Silently refreshes iOS widgets: a push to the recipient's `widget` devices
+    /// ([`crate::devices::DeviceKind::Widget`]) only. No inbox item, no badge change, and nothing
+    /// on Android or on alert devices. `key` (1-64 characters) replaces an older unsent refresh with
+    /// the same key, so a burst becomes one. Use [`Recipient::User`] or [`Recipient::FriendsOf`].
+    /// Returns how many pushes were queued (0 when the recipient has no widget).
+    ///
+    /// # Errors
+    /// [`Error::Config`] without a client secret; [`Error::NotFound`] when the player never signed
+    /// in to your project; [`Error::Api`] for a bad key or [`Recipient::AllPlayers`] (400);
+    /// [`Error::RateLimited`]; or the request failed.
+    pub async fn refresh_widgets(&self, recipient: &Recipient, key: &str) -> Result<u64> {
+        let body: Value = json!({ "recipient": recipient, "key": key });
+        let answer: Value = self
+            .project_call(reqwest::Method::POST, "/widgets/refresh", Some(body), true)
+            .await?;
+        answer
+            .get("queued")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| Error::Api {
+                status: 202,
+                message: String::from("missing field `queued`"),
+            })
+    }
+
     /// Removes scheduled notifications with `collapse_key` that haven't gone
     /// out ("they played, so no 8 PM reminder"): one player's (`user`, a
     /// `sub`), or all of your project's. Returns how many were removed.

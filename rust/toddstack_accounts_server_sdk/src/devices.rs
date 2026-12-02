@@ -32,6 +32,27 @@ pub enum Environment {
     Production,
 }
 
+/// What a device receives.
+#[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceKind {
+    /// The app's own push token: alerts from [`Accounts::send_notification`]. The default.
+    #[default]
+    Alert,
+    /// An iOS `WidgetKit` push token: only silent refreshes from [`Accounts::refresh_widgets`], never alerts.
+    Widget,
+}
+
+impl DeviceKind {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes a reference"
+    )]
+    const fn is_alert(&self) -> bool {
+        matches!(self, Self::Alert)
+    }
+}
+
 /// A device to register with [`Accounts::register_device`].
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Device {
@@ -43,6 +64,9 @@ pub struct Device {
     /// The app's bundle (iOS) or package (Android) id: one an admin registered for your project.
     pub app_id: String,
     pub environment: Environment,
+    /// Left at `Alert` it isn't sent, so older services see the request they always did.
+    #[serde(skip_serializing_if = "DeviceKind::is_alert")]
+    pub kind: DeviceKind,
 }
 
 impl Accounts {
@@ -96,9 +120,24 @@ mod tests {
             token: String::from("ab12"),
             app_id: String::from("me.toddgriffin.boggledygook"),
             environment: Environment::Sandbox,
+            kind: DeviceKind::Alert,
         })
         .unwrap();
         assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn a_widget_device_sends_its_kind() {
+        let actual: Value = serde_json::to_value(Device {
+            sub: String::from("u1"),
+            platform: Platform::Ios,
+            token: String::from("ab12"),
+            app_id: String::from("me.toddgriffin.boggledygook"),
+            environment: Environment::Sandbox,
+            kind: DeviceKind::Widget,
+        })
+        .unwrap();
+        assert_eq!(json!("widget"), actual["kind"]);
     }
 
     #[test]
