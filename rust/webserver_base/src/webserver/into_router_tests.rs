@@ -177,6 +177,21 @@ async fn a_page_renders_and_links_its_stylesheet_by_its_hashed_url() {
 }
 
 #[tokio::test]
+async fn a_pages_textarea_and_pre_text_comes_out_byte_for_byte_unchanged() {
+    let root: PathBuf = built_site("verbatim");
+    let router: Router = site_router(&root).expect("the built site boots");
+
+    let body: String = text(get(&router, "/").await).await;
+    // The layout includes the page body as a partial; an indented include would
+    // prefix every line of it, corrupting whitespace-significant elements.
+    let expected_textarea: &str =
+        "<textarea name=\"t\">line one\n  indented two\n\nline four</textarea>";
+    assert!(body.contains(expected_textarea), "{body}");
+    let expected_pre: &str = "<pre>first\n    second\nthird</pre>";
+    assert!(body.contains(expected_pre), "{body}");
+}
+
+#[tokio::test]
 async fn a_hashed_asset_is_served_from_the_root_and_cached_forever() {
     let root: PathBuf = built_site("static");
     let router: Router = site_router(&root).expect("the built site boots");

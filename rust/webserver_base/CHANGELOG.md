@@ -2,6 +2,12 @@
 
 Earlier releases are described in the git history and the README.
 
+## 0.4.7
+
+- Fix: since 0.4.6 every line of a rendered page was indented by two spaces, because the layout included the page
+  body as an indented partial and Handlebars indents every line of an indented partial. That corrupted multi-line
+  text in `<textarea>` and `<pre>`. The include now sits at column 0, and a test pins the bytes.
+
 ## 0.4.6
 
 - New `WebServer::security_headers(SecurityHeaders)`: `nosniff`, `Referrer-Policy`, `Permissions-Policy`, and on HTML
