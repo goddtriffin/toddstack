@@ -1130,6 +1130,10 @@ A call dropped without `finish` (an early `?` on a timeout or refused
 connection) is recorded once as `status="error"` with its duration so far and
 no sizes.
 
+The `analytics` relays record their own calls this way (with the `webserver` feature): `target="analytics_script"`
+`route="/script"` (one per fetch attempt, retries included), `target="plausible"` `route="/api/event"` and
+`target="sentry"` `route="/envelope"`. Their response size is the upstream's `Content-Length`.
+
 `record_outbound(target, route, status, elapsed, request_bytes, response_bytes)`
 is the same without the timer.
 

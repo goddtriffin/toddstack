@@ -25,8 +25,17 @@ use tokio::time::Instant;
 use tracing::{error, instrument, warn};
 
 use super::ip::resolve_true_client_ip_address;
+use super::outbound::OutboundCall;
 use super::retry::{self, RetryPolicy};
 use crate::traces::UpstreamFailure;
+
+/// Outbound-call metric labels (`http_client_*`): fixed sets, never the upstream URL.
+const SCRIPT_TARGET: &str = "analytics_script";
+const SCRIPT_ROUTE: &str = "/script";
+const EVENT_TARGET: &str = "plausible";
+const EVENT_ROUTE: &str = "/api/event";
+const ENVELOPE_TARGET: &str = "sentry";
+const ENVELOPE_ROUTE: &str = "/envelope";
 
 /// `status` as a response, marked [`UpstreamFailure`] when it is a 5xx, with a
 /// `warn` naming the `what` that failed.
@@ -210,13 +219,14 @@ async fn fetch_script(
     upstream: &str,
     policy: &RetryPolicy,
 ) -> Result<Script, StatusCode> {
-    let response: reqwest::Response = match retry::get(client, upstream, policy).await {
-        Ok(response) => response,
-        Err(error) => {
-            warn!("failed to fetch `{upstream}`: {error}");
-            return Err(StatusCode::BAD_GATEWAY);
-        }
-    };
+    let response: reqwest::Response =
+        match retry::get(client, upstream, policy, SCRIPT_TARGET, SCRIPT_ROUTE).await {
+            Ok(response) => response,
+            Err(error) => {
+                warn!("failed to fetch `{upstream}`: {error}");
+                return Err(StatusCode::BAD_GATEWAY);
+            }
+        };
 
     let status: StatusCode =
         StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -264,6 +274,7 @@ pub async fn relay_event(
     peer: SocketAddr,
     body: Bytes,
 ) -> Response {
+    let sent: u64 = u64::try_from(body.len()).unwrap_or(u64::MAX);
     let mut request: reqwest::RequestBuilder = client.post(upstream).body(body).header(
         "X-Forwarded-For",
         resolve_true_client_ip_address(peer, headers),
@@ -275,7 +286,10 @@ pub async fn relay_event(
         request = request.header(header::CONTENT_TYPE, content_type.clone());
     }
 
-    match request.send().await {
+    let call: OutboundCall = OutboundCall::start(EVENT_TARGET, EVENT_ROUTE).request_bytes(sent);
+    let outcome: reqwest::Result<reqwest::Response> = request.send().await;
+    call.finish_with(&outcome);
+    match outcome {
         Ok(response) => relayed(
             StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::ACCEPTED),
             "an analytics event",
@@ -299,13 +313,16 @@ pub async fn relay_event(
 /// a duplicate error report.
 #[instrument(skip_all)]
 pub async fn relay_envelope(client: &reqwest::Client, upstream: &str, body: Bytes) -> Response {
-    match client
+    let call: OutboundCall = OutboundCall::start(ENVELOPE_TARGET, ENVELOPE_ROUTE)
+        .request_bytes(u64::try_from(body.len()).unwrap_or(u64::MAX));
+    let outcome: reqwest::Result<reqwest::Response> = client
         .post(upstream)
         .header(header::CONTENT_TYPE, "application/x-sentry-envelope")
         .body(body)
         .send()
-        .await
-    {
+        .await;
+    call.finish_with(&outcome);
+    match outcome {
         Ok(response) => relayed(
             StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::OK),
             "a Sentry envelope",
@@ -480,5 +497,115 @@ mod tests {
             StatusCode::BAD_GATEWAY,
             relay.respond(&HeaderMap::new()).await.status()
         );
+    }
+
+    #[cfg(feature = "webserver")]
+    mod outbound_metrics {
+        use std::net::SocketAddr;
+
+        use axum::body::Bytes;
+        use axum::http::HeaderMap;
+
+        use crate::analytics::fake_upstream::{FakeUpstream, Reply};
+        use crate::analytics::proxy::{relay_envelope, relay_event, relay_script};
+        use crate::webserver::telemetry::handle;
+
+        fn count(rendered: &str, series: &str, labels: &str) -> u64 {
+            let prefix: String = format!("{series}{{{labels}}} ");
+            rendered
+                .lines()
+                .find_map(|line: &str| line.strip_prefix(&prefix))
+                .and_then(|value: &str| value.parse().ok())
+                .unwrap_or(0)
+        }
+
+        // Each test uses a status no other test in the crate hits, because the
+        // recorder is process-wide and tests run in parallel.
+
+        #[tokio::test]
+        async fn a_script_fetch_is_recorded_as_an_outbound_call() {
+            let _ = handle();
+            let upstream: FakeUpstream = FakeUpstream::start(vec![Reply::status(410)]).await;
+            let _ = relay_script(&reqwest::Client::new(), &upstream.url).await;
+
+            let rendered: String = handle().render();
+            let labels: &str = r#"target="analytics_script",route="/script",status="410""#;
+            assert_eq!(
+                1,
+                count(
+                    &rendered,
+                    "http_client_request_duration_seconds_count",
+                    labels
+                ),
+                "{rendered}"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_plausible_event_is_recorded_with_its_request_size() {
+            let _ = handle();
+            let upstream: FakeUpstream = FakeUpstream::start(vec![Reply::status(451)]).await;
+            let peer: SocketAddr = "203.0.113.7:5000".parse().expect("an address");
+            let _ = relay_event(
+                &reqwest::Client::new(),
+                &upstream.url,
+                &HeaderMap::new(),
+                peer,
+                Bytes::from_static(b"12345"),
+            )
+            .await;
+
+            let rendered: String = handle().render();
+            let labels: &str = r#"target="plausible",route="/api/event",status="451""#;
+            assert_eq!(
+                1,
+                count(
+                    &rendered,
+                    "http_client_request_duration_seconds_count",
+                    labels
+                ),
+                "{rendered}"
+            );
+            assert_eq!(
+                5,
+                count(&rendered, "http_client_request_body_size_bytes_sum", labels),
+                "{rendered}"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_sentry_envelope_is_recorded_and_an_unreachable_upstream_is_an_error() {
+            let _ = handle();
+            let upstream: FakeUpstream = FakeUpstream::start(vec![Reply::status(418)]).await;
+            let client: reqwest::Client = reqwest::Client::new();
+            let _ = relay_envelope(&client, &upstream.url, Bytes::from_static(b"abc")).await;
+            let _ = relay_envelope(&client, "http://127.0.0.1:9/envelope", Bytes::new()).await;
+
+            let rendered: String = handle().render();
+            let sent: &str = r#"target="sentry",route="/envelope",status="418""#;
+            assert_eq!(
+                1,
+                count(
+                    &rendered,
+                    "http_client_request_duration_seconds_count",
+                    sent
+                ),
+                "{rendered}"
+            );
+            assert_eq!(
+                3,
+                count(&rendered, "http_client_request_body_size_bytes_sum", sent),
+                "{rendered}"
+            );
+            let failed: &str = r#"target="sentry",route="/envelope",status="error""#;
+            assert!(
+                count(
+                    &rendered,
+                    "http_client_request_duration_seconds_count",
+                    failed
+                ) >= 1,
+                "{rendered}"
+            );
+        }
     }
 }

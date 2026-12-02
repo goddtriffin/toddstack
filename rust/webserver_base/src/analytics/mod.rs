@@ -11,6 +11,7 @@ mod config;
 #[cfg(test)]
 mod fake_upstream;
 mod ip;
+mod outbound;
 mod proxy;
 mod retry;
 
