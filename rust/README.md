@@ -482,7 +482,10 @@ cannot be is a boot panic, never a per-request one.
 emits `<meta name="apple-itunes-app" content="app-id=123456789, app-clip-bundle-id=com.example.app.Clip, app-argument=…">`
 in every page's `<head>`, so Safari offers the app or its App Clip card. `app-argument` is the page's own
 canonical URL, so the app opens where the reader was; `with_app_argument(url)` fixes one value instead. The
-bundle id is optional. No call, no tag.
+bundle id is optional. `.with_app_clip_card()` adds `app-clip-display=card`, which iOS 15+ needs to show the
+App Clip card; it does nothing without a bundle id. The card covers the page until dismissed. `app-argument` only
+reaches the full app (the clip gets the page URL as its invocation URL), and the canonical URL drops the query
+string. Commas in the argument are sent as `%2C`. No call, no tag.
 
 A leading slash on `social_image` is stripped on the way in, so it keys into the
 cache-buster map exactly like the stylesheet and script paths beside it.

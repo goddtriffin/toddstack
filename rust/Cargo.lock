@@ -4093,7 +4093,7 @@ dependencies = [
 
 [[package]]
 name = "template-web-server"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "axum",
  "tokio",
@@ -5047,7 +5047,7 @@ dependencies = [
 
 [[package]]
 name = "webserver-base"
-version = "0.6.0"
+version = "0.5.2"
 dependencies = [
  "axum",
  "axum-extra",
