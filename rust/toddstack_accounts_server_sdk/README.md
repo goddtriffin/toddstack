@@ -341,7 +341,7 @@ accounts service: the app sends its token to your server (an iOS APNs token as a
 token is already text), and your server registers it for the signed-in player.
 
 ```rust
-use toddstack_accounts_server_sdk::devices::{Device, Environment, Platform};
+use toddstack_accounts_server_sdk::devices::{Device, DeviceKind, Environment, Platform};
 
 accounts.register_device(&Device {
     sub: sub.clone(),                                   // must have signed in to your project
@@ -349,12 +349,19 @@ accounts.register_device(&Device {
     token: token_hex,
     app_id: String::from("me.toddgriffin.boggledygook"), // bundle / package id an admin registered for your project
     environment: Environment::Production,               // or Sandbox (development builds)
+    kind: DeviceKind::Alert,                            // Widget for an iOS WidgetKit push token
 }).await?;
 accounts.unregister_device(Platform::Ios, &token_hex).await?; // sign-out; fine if it was never registered
 ```
 
 - One phone, one person: registering a token that belonged to another player moves it. At most 10 devices are kept per
   player. Both calls are idempotent by state, but keyless: they are retried only after a connection failure.
+- Widgets (iOS): register the WidgetKit push token with `kind: DeviceKind::Widget` (alert devices are the default and
+  never get widget refreshes; widget devices never get alerts). Then
+  `accounts.refresh_widgets(&Recipient::User(sub), "friend-finished").await?` sends a silent refresh to that player's
+  widget devices (`Recipient::FriendsOf(sub)` reaches each friend's), with no inbox item and no badge change; it does
+  nothing on Android. The key replaces an older unsent refresh, so a burst is one push. It returns how many pushes were
+  queued. Needs accounts-service 0.5.0.
 - `Error::Conflict` (409): the token is registered to another project. `Error::NotFound` (404): the player never
   signed in to your project. A malformed token or app id (400) or an unregistered app id (403) is `Error::Api`; a `sub` that isn't a UUID or an unknown platform is
   422 (`Error::Unprocessable`).
@@ -456,6 +463,8 @@ derive from it. `http` is accepted only for `127.0.0.1`, `localhost` and `::1`; 
 **Issuer match:** the issuer must exactly match the local server's `ACCOUNTS_BASE_URL`. If you run accounts on `http://localhost:8790` (needed for passkeys), use `toddgriffin_at("http://localhost:8790", ..)`, not the `127.0.0.1` default.
 
 ## Added
+
+**0.12.0** (accounts-service 0.5.0; breaking only for struct literals of `Device`: add `kind: DeviceKind::Alert`): `Device::kind: DeviceKind` (`Alert`, the default and not sent, or `Widget`, an iOS WidgetKit push token). `Accounts::refresh_widgets(&Recipient, key) -> u64`: a silent widget refresh to the recipient's widget devices only (`POST /widgets/refresh`); no inbox item, no badge change, nothing on Android. Alert sends never reach widget devices.
 
 **0.11.0** (accounts-service 0.3.0 and 0.4.0; breaking only for struct literals of `Event`, `Notification`, `InboxItem` or `Inbox`: add `expires_at: None` / `next_cursor: None`, or use `..Default::default()` / `Notification::new`): `Player::read_all(before: Option<jiff::Timestamp>) -> ReadAll { marked, unread }` (`POST /inbox/read-all`; friend requests stay unread). `expires_at: Option<jiff::Timestamp>` on `Event` and `Notification` (skipped when `None`; must be in the future, else 400); `InboxItem::expires_at`. Inbox paging: `Player::inbox_page(limit, before: Option<&str>)` and `Inbox::next_cursor` (opaque; `None` at the end); `inbox(limit)` is unchanged. `jiff` gains its `serde` feature.
 

@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use toddstack_accounts_server_sdk::devices::{Device, Environment, Platform};
+use toddstack_accounts_server_sdk::devices::{Device, DeviceKind, Environment, Platform};
 use toddstack_accounts_server_sdk::friends::Friends;
 use toddstack_accounts_server_sdk::notifications::{
     Counts, Notification, Outcome, Receipt, Recipient, Status,
@@ -355,6 +355,7 @@ fn device() -> Device {
         token: String::from("ab12cd34"),
         app_id: String::from("me.toddgriffin.boggledygook"),
         environment: Environment::Production,
+        kind: DeviceKind::Alert,
     }
 }
 
@@ -376,6 +377,38 @@ async fn registering_a_device_posts_it_with_the_client_credentials() {
     );
     let expected: &str = r#"{"app_id":"me.toddgriffin.boggledygook","environment":"production","platform":"ios","sub":"u1","token":"ab12cd34"}"#;
     assert!(request.ends_with(expected), "{request}");
+}
+
+#[tokio::test]
+async fn a_widget_device_registers_with_its_kind() {
+    let (issuer, seen) = service(vec![(204, "")]).await;
+    let mut widget: Device = device();
+    widget.kind = DeviceKind::Widget;
+    accounts(&issuer, Some("s3cret"))
+        .register_device(&widget)
+        .await
+        .unwrap();
+    let request: String = seen.lock().unwrap()[0].clone();
+    assert!(request.contains(r#""kind":"widget""#), "{request}");
+}
+
+#[tokio::test]
+async fn refreshing_widgets_posts_the_recipient_and_key_and_returns_the_count() {
+    let (issuer, seen) = service(vec![(202, r#"{"queued":2}"#)]).await;
+    let queued: u64 = accounts(&issuer, Some("s3cret"))
+        .refresh_widgets(&Recipient::FriendsOf(String::from("u1")), "friend-finished")
+        .await
+        .unwrap();
+    assert_eq!(2, queued);
+    let request: String = seen.lock().unwrap()[0].clone();
+    assert!(
+        request.starts_with("POST /api/v1/widgets/refresh HTTP/1.1"),
+        "{request}"
+    );
+    assert!(
+        request.ends_with(r#"{"key":"friend-finished","recipient":{"friends_of":"u1"}}"#),
+        "{request}"
+    );
 }
 
 #[tokio::test]
