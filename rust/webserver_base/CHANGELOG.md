@@ -2,6 +2,14 @@
 
 Earlier releases are described in the git history and the README.
 
+## 0.5.1
+
+- The analytics relays now record outbound-call metrics through `OutboundCall`: `http_client_request_duration_seconds`,
+  `http_client_request_body_size_bytes` and `http_client_response_body_size_bytes` with `target`/`route` of
+  `analytics_script` `/script` (each fetch attempt, retries included), `plausible` `/api/event` and `sentry`
+  `/envelope`, and `status` (`error` when the upstream never answered). Response size is the upstream's
+  `Content-Length`, absent when streamed. Recorded only with the `webserver` feature (the metrics recorder).
+
 ## 0.5.0
 
 - Change: every `WebServer` now sends `SecurityHeaders::new()` by default: `X-Content-Type-Options: nosniff`,

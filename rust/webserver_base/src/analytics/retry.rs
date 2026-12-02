@@ -13,6 +13,8 @@ use std::time::Duration;
 use axum::http::{StatusCode, header};
 use tokio::time::Instant;
 
+use super::outbound::OutboundCall;
+
 /// How hard to try before giving up.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RetryPolicy {
@@ -100,19 +102,24 @@ fn random() -> u64 {
     RandomState::new().hash_one(Instant::now())
 }
 
-/// `GET url` under `policy`. Returns the last outcome: a success, a final
+/// `GET url` under `policy`, recording every attempt (a retry is its own
+/// outbound call) as `target`, `route`. Returns the last outcome: a success, a final
 /// answer (any non-retryable status), or the last failure once attempts or
 /// the budget run out.
 pub(crate) async fn get(
     client: &reqwest::Client,
     url: &str,
     policy: &RetryPolicy,
+    target: &'static str,
+    route: &'static str,
 ) -> reqwest::Result<reqwest::Response> {
     let started: Instant = Instant::now();
     let mut retry: u32 = 1;
     loop {
+        let call: OutboundCall = OutboundCall::start(target, route);
         let outcome: reqwest::Result<reqwest::Response> =
             client.get(url).timeout(policy.attempt_timeout).send().await;
+        call.finish_with(&outcome);
         let Some(wait) = policy.delay(retry, &outcome) else {
             return outcome;
         };
@@ -177,11 +184,17 @@ mod tests {
     };
 
     async fn status_of_get(upstream: &FakeUpstream) -> u16 {
-        super::get(&reqwest::Client::new(), &upstream.url, &FAST)
-            .await
-            .expect("an answer")
-            .status()
-            .as_u16()
+        super::get(
+            &reqwest::Client::new(),
+            &upstream.url,
+            &FAST,
+            "test",
+            "/script",
+        )
+        .await
+        .expect("an answer")
+        .status()
+        .as_u16()
     }
 
     #[tokio::test]

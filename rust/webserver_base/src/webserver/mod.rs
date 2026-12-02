@@ -25,7 +25,7 @@ mod security;
 mod server;
 mod shutdown;
 mod state;
-mod telemetry;
+pub(crate) mod telemetry;
 
 pub use bootstrap::{bootstrap_with_release, bootstrap_with_release_and};
 pub use connections::{ConnectionLimits, DEFAULT_HEADER_READ_TIMEOUT, DEFAULT_MAX_CONNECTIONS};

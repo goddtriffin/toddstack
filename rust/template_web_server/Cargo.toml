@@ -3,7 +3,7 @@ name = "template-web-server"
 # Versioned on its own, not with the workspace (webserver-base's version): the
 # version is half of every site's Sentry release (`<site>-server@<version>`), so
 # bump the patch on every change to this crate. Never published.
-version = "0.5.1"
+version = "0.5.2"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
