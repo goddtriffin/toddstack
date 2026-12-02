@@ -1,6 +1,11 @@
 $(VERBOSE).SILENT:
 .DEFAULT_GOAL := help
 
+ifndef ADMIT
+ADMIT := $(shell command -v admit >/dev/null 2>&1 && echo admit)
+endif
+export ADMIT
+
 .PHONY: help
 help: # Prints out help
 	@IFS=$$'\n' ; \
@@ -90,7 +95,7 @@ gen_static_scripts: # hashes the built JavaScript, once it exists
 assets: ## builds the template site into rust/template_web_server/bin/, which dev serves and the tests drive
 	# Order matters. Icons and hashing must precede the JS build, because the
 	# bundler inlines the manifest; the scripts are hashed after they exist.
-	cd $(RUST) && cargo build --package template-web-server --bin template-web-server
+	cd $(RUST) && $(ADMIT) cargo build --package template-web-server --bin template-web-server
 	$(MAKE) gen_static
 	$(MAKE) gen_css
 	mkdir -p $(TWS)/bin && cp $(RUST)/target/debug/template-web-server $(TWS)/bin/
@@ -133,20 +138,20 @@ test: assets ## @factory runs tests; the template's tests serve the bin/ that as
 		&& node -e 'import("./dist/mod.js").then((m) => { if (!m.Accounts) process.exit(1) })'
 
 	cd $(RUST) && cargo fmt --check
-	cd $(RUST) && cargo check --all-features
+	cd $(RUST) && $(ADMIT) cargo check --all-features
 	# feature combinations a consumer can pick without pages (toddstack#16)
-	cd $(RUST) && cargo check -p webserver-base --no-default-features --features webserver,templates
-	cd $(RUST) && cargo check -p webserver-base --no-default-features --features webserver,preset
-	cd $(RUST) && cargo clippy --workspace --all-targets --all-features -- -D warnings
+	cd $(RUST) && $(ADMIT) cargo check -p webserver-base --no-default-features --features webserver,templates
+	cd $(RUST) && $(ADMIT) cargo check -p webserver-base --no-default-features --features webserver,preset
+	cd $(RUST) && $(ADMIT) cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-	cd $(RUST) && cargo test --all-features
+	cd $(RUST) && $(ADMIT) cargo test --all-features
 	# the wasm glue must build for the browser target
-	cd $(RUST) && cargo build --package toddstack-frontend-engine --target wasm32-unknown-unknown --features wasm,example --example wasm_counter
+	cd $(RUST) && $(ADMIT) cargo build --package toddstack-frontend-engine --target wasm32-unknown-unknown --features wasm,example --example wasm_counter
 
 .PHONY: fix
 fix: ## fixes the codebase
-	cd $(RUST) && cargo fix --all-features --allow-dirty --allow-staged
-	cd $(RUST) && cargo clippy --workspace --all-targets --all-features --fix --allow-dirty --allow-staged
+	cd $(RUST) && $(ADMIT) cargo fix --all-features --allow-dirty --allow-staged
+	cd $(RUST) && $(ADMIT) cargo clippy --workspace --all-targets --all-features --fix --allow-dirty --allow-staged
 
 .PHONY: docs
 docs: ## generates local documentation
@@ -155,9 +160,9 @@ docs: ## generates local documentation
 .PHONY: publish_dry_run
 publish_dry_run: ## dry run of publishing libraries to crates.io and JSR
 	echo "\033[1;35m[Packaging Rust]\033[0m"
-	cd $(RUST) && cargo publish --package webserver-base --dry-run
+	cd $(RUST) && $(ADMIT) cargo publish --package webserver-base --dry-run
 	cd $(RUST) && cargo package --package webserver-base --list
-	cd $(RUST) && cargo publish --package toddstack-frontend-engine --dry-run
+	cd $(RUST) && $(ADMIT) cargo publish --package toddstack-frontend-engine --dry-run
 
 	echo "\033[1;35m[Packaging Typescript]\033[0m"
 	cd $(TS) && deno publish --dry-run --allow-dirty
@@ -168,7 +173,7 @@ publish_dry_run: ## dry run of publishing libraries to crates.io and JSR
 
 .PHONY: docker_build
 docker_build: ## builds the template web server's Docker image (build context: the repo root)
-	docker build \
+	$(ADMIT) docker build \
 		--platform linux/amd64 \
 		--label repo=toddstack \
 		--tag goddtriffin/template-web-server:latest \
