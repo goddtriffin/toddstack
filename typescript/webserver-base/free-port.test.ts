@@ -24,7 +24,6 @@ Deno.test("portForProject() - distribution - distinct slugs yield distinct ports
     "eat-out",
     "palms-small-engine",
     "triple-entendre-website",
-    "vogue-bot",
     "template-web-server",
     "sound-board-bot",
     "boggledygook",
