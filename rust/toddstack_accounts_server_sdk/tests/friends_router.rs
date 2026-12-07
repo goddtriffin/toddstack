@@ -30,11 +30,11 @@ impl FriendsAuth for Auth {
         // A cookie wins when both are present, and is reported as the credential used.
         let credential: Option<Credential> = cookie
             .and_then(|c| c.strip_prefix("session="))
-            .map(|_| Credential::Cookie(String::new()))
+            .map(|_| Credential::Cookie)
             .or_else(|| {
                 bearer
                     .and_then(|b| b.strip_prefix("Bearer "))
-                    .map(|_| Credential::Bearer(String::new()))
+                    .map(|_| Credential::Bearer)
             });
         std::future::ready(credential.map(|c| (String::from("u1"), c)))
     }
@@ -419,8 +419,8 @@ async fn accounts_errors_become_clear_json_errors() {
             Method::DELETE,
             "/api/v1/friends/u2",
             None,
-            StatusCode::UNAUTHORIZED,
-            json!({ "error": "session_expired", "message": "Please sign in again." }),
+            StatusCode::BAD_GATEWAY,
+            json!({ "error": "accounts_unavailable", "message": "Friends are unavailable right now. Try again soon." }),
         ),
         (
             Method::DELETE,
@@ -590,9 +590,9 @@ impl FriendsAuth for PlayerAuth {
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
         let credential: Credential = if headers.contains_key("cookie") {
-            Credential::Cookie(String::new())
+            Credential::Cookie
         } else {
-            Credential::Bearer(String::new())
+            Credential::Bearer
         };
         std::future::ready(sub.map(|s| (s, credential)))
     }

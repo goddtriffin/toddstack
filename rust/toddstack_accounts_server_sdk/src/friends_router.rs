@@ -44,10 +44,10 @@ pub const BASE: &str = "/api/v1/friends";
 /// `Bearer` app token is not, so only cookie writes get the same-origin check.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Credential {
-    /// Authenticated by a session cookie. The string is ignored: pass an empty one.
-    Cookie(String),
-    /// Authenticated by an `Authorization: Bearer` app token (native apps). The string is ignored: pass an empty one.
-    Bearer(String),
+    /// Authenticated by a session cookie.
+    Cookie,
+    /// Authenticated by an `Authorization: Bearer` app token (native apps).
+    Bearer,
 }
 
 /// Who is calling, for the router. Implement it over your sessions.
@@ -55,15 +55,12 @@ pub trait FriendsAuth: Send + Sync + 'static {
     /// The caller's `sub` and which credential proved it; `None` for a guest or signed-out caller.
     /// When it answers, the router acts for that player over the Server API
     /// ([`Accounts::player`]) with your client credentials, so no player token is needed (the client secret is).
-    /// Only the credential's kind matters here (a cookie write gets the same-origin check); its string is ignored,
-    /// so pass an empty one. Report [`Credential::Cookie`] whenever a cookie authenticated the request.
+    /// Only the credential's kind matters here (a cookie write gets the same-origin check).
+    /// Report [`Credential::Cookie`] whenever a cookie authenticated the request.
     fn player_sub(
         &self,
         headers: &HeaderMap,
-    ) -> impl Future<Output = Option<(String, Credential)>> + Send {
-        let _ = headers;
-        std::future::ready(None)
-    }
+    ) -> impl Future<Output = Option<(String, Credential)>> + Send;
 
     /// Your site's origin (`https://www.example.com`), the only cross-origin
     /// answer a cookie-authenticated write accepts.
@@ -81,7 +78,8 @@ struct Shared<A> {
 pub enum Failure {
     /// 401: a guest or signed-out caller. Offer sign-in.
     AccountRequired,
-    /// 401: the accounts service rejected the token. Sign in again.
+    /// 401: the player's session is no longer valid. Sign in again. (The router no longer sends this: a Server API 401
+    /// means a bad client secret and is [`Failure::AccountsUnavailable`].)
     SessionExpired,
     /// 403: a cookie write from another site.
     CrossSite,
@@ -147,7 +145,23 @@ impl Failure {
 }
 
 fn classify(error: &Error) -> (Failure, String) {
-    // The Server API reports `Error::Server`; it means what the same status means from the bearer API.
+    // A Server API 401 means the client secret is wrong, not that the player's session ended: a server misconfiguration.
+    if let Error::Server {
+        status: 401,
+        code,
+        message,
+    } = error
+    {
+        tracing::error!(
+            %code, %message,
+            "accounts Server API rejected this project's client credentials (401): check the client secret"
+        );
+        return (
+            Failure::AccountsUnavailable,
+            String::from("Friends are unavailable right now. Try again soon."),
+        );
+    }
+    // The Server API reports `Error::Server`; the remaining statuses mean what they say.
     let as_api: Error;
     let error: &Error = if let Error::Server {
         status, message, ..
@@ -166,10 +180,6 @@ fn classify(error: &Error) -> (Failure, String) {
             status: 400,
             message,
         } => (Failure::Refused, message.clone()),
-        Error::Api { status: 401, .. } => (
-            Failure::SessionExpired,
-            String::from("Please sign in again."),
-        ),
         Error::Api { status: 403, .. } => (
             Failure::MissingScope,
             String::from("Friends aren't enabled for this account here."),
@@ -231,7 +241,7 @@ async fn actor<'a, A: FriendsAuth>(
         ));
     };
     if write
-        && matches!(credential, Credential::Cookie(_))
+        && credential == Credential::Cookie
         && !same_origin(shared.auth.as_ref(), headers)
     {
         return Err(Box::new(
