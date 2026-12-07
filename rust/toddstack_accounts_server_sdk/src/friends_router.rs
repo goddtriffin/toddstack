@@ -78,9 +78,6 @@ struct Shared<A> {
 pub enum Failure {
     /// 401: a guest or signed-out caller. Offer sign-in.
     AccountRequired,
-    /// 401: the player's session is no longer valid. Sign in again. (The router no longer sends this: a Server API 401
-    /// means a bad client secret and is [`Failure::AccountsUnavailable`].)
-    SessionExpired,
     /// 403: a cookie write from another site.
     CrossSite,
     /// 403: the project isn't allowed the `friends` scope or the person didn't grant it.
@@ -107,7 +104,7 @@ impl Failure {
     #[must_use]
     pub const fn status(self) -> StatusCode {
         match self {
-            Self::AccountRequired | Self::SessionExpired => StatusCode::UNAUTHORIZED,
+            Self::AccountRequired => StatusCode::UNAUTHORIZED,
             Self::CrossSite | Self::MissingScope => StatusCode::FORBIDDEN,
             Self::BadRequest | Self::Refused => StatusCode::BAD_REQUEST,
             Self::Conflict => StatusCode::CONFLICT,
@@ -122,7 +119,6 @@ impl Failure {
     pub const fn code(self) -> &'static str {
         match self {
             Self::AccountRequired => "account_required",
-            Self::SessionExpired => "session_expired",
             Self::CrossSite => "cross_site",
             Self::MissingScope => "missing_scope",
             Self::BadRequest => "bad_request",
