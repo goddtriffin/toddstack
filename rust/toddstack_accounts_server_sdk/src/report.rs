@@ -1,16 +1,14 @@
 //! Reporting someone (their username, picture or behaviour) to Todd's review
 //! queue. A signed-in player is reported for by your server with
-//! [`crate::player::Player::report`] (or [`Accounts::report_as_player`]);
-//! the older [`crate::friends::Friends::report`] uses the person's own token and
-//! is deprecated. A guest has no token, so your server reports for them
-//! with [`Accounts::report_as_guest`] and your client credentials.
+//! [`crate::player::Player::report`] (or [`Accounts::report_as_player`]).
+//! A guest has no token, so your server reports for them with [`Accounts::report_as_guest`] and your client credentials.
 //!
 //! Only accounts can be reported, never guests. Reporting is always answered
 //! the same way, so show "Thanks, we'll take a look" whatever comes back short
 //! of an error.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::tokens::Accounts;
 use crate::{Error, Result};
@@ -64,14 +62,6 @@ pub struct PlayerReport {
     pub note: Option<String>,
 }
 
-pub(crate) fn body(sub: &str, reason: Reason, note: Option<&str>) -> Value {
-    let mut body: Value = json!({ "sub": sub, "reason": reason });
-    if let Some(note) = note {
-        body["note"] = Value::from(note);
-    }
-    body
-}
-
 impl Accounts {
     /// Reports someone for a guest, authenticated with your client
     /// credentials (so the config needs its client secret).
@@ -118,6 +108,8 @@ impl Accounts {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -146,17 +138,5 @@ mod tests {
         let expected: Value = json!({ "sub": "u1", "reason": "harassment", "guest_id": "g1" });
         let actual: Value = serde_json::to_value(&report).unwrap();
         assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn a_person_report_carries_the_note_only_when_given() {
-        assert_eq!(
-            json!({ "sub": "u1", "reason": "name" }),
-            body("u1", Reason::Name, None)
-        );
-        assert_eq!(
-            json!({ "sub": "u1", "reason": "other", "note": "spam" }),
-            body("u1", Reason::Other, Some("spam"))
-        );
     }
 }

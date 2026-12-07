@@ -17,23 +17,26 @@ use tower::ServiceExt;
 
 const ORIGIN: &str = "https://www.example.com";
 
-/// Signed in when the request has a `cookie: session=<token>` or `Bearer <token>`.
+/// Signed in as `u1` when the request has a `cookie: session=<token>` or `Bearer <token>`.
 struct Auth;
 
 impl FriendsAuth for Auth {
-    fn access_token(&self, headers: &HeaderMap) -> impl Future<Output = Option<Credential>> + Send {
+    fn player_sub(
+        &self,
+        headers: &HeaderMap,
+    ) -> impl Future<Output = Option<(String, Credential)>> + Send {
         let cookie: Option<&str> = headers.get("cookie").and_then(|v| v.to_str().ok());
         let bearer: Option<&str> = headers.get("authorization").and_then(|v| v.to_str().ok());
         // A cookie wins when both are present, and is reported as the credential used.
         let credential: Option<Credential> = cookie
             .and_then(|c| c.strip_prefix("session="))
-            .map(|t| Credential::Cookie(t.to_owned()))
+            .map(|_| Credential::Cookie(String::new()))
             .or_else(|| {
                 bearer
                     .and_then(|b| b.strip_prefix("Bearer "))
-                    .map(|t| Credential::Bearer(t.to_owned()))
+                    .map(|_| Credential::Bearer(String::new()))
             });
-        std::future::ready(credential)
+        std::future::ready(credential.map(|c| (String::from("u1"), c)))
     }
 
     fn public_origin(&self) -> &str {
@@ -108,7 +111,13 @@ async fn service(answers: Vec<(&'static str, u16, Value)>) -> (String, Seen) {
 
 fn app(base: &str) -> Router {
     let accounts: Accounts = Accounts::new(
-        Config::toddgriffin_at(base, "example", None, "https://www.example.com/cb").unwrap(),
+        Config::toddgriffin_at(
+            base,
+            "example",
+            Some(String::from("s3cret")),
+            "https://www.example.com/cb",
+        )
+        .unwrap(),
     )
     .unwrap();
     friends_router::router(Arc::new(accounts), Arc::new(Auth))
@@ -172,9 +181,9 @@ async fn a_guest_gets_401_and_never_reaches_the_accounts_service() {
 }
 
 #[tokio::test]
-async fn listing_friends_forwards_the_callers_token() {
+async fn listing_friends_acts_for_the_caller_with_client_credentials() {
     let (base, seen) = service(vec![(
-        "GET /api/v1/friends",
+        "GET /api/v1/players/u1/friends",
         200,
         json!({ "friends": [person()] }),
     )])
@@ -183,13 +192,19 @@ async fn listing_friends_forwards_the_callers_token() {
     assert_eq!(StatusCode::OK, status);
     assert_eq!(json!({ "friends": [person()] }), body);
     let request: String = seen.lock().unwrap()[0].to_ascii_lowercase();
-    assert!(request.contains("authorization: bearer tok"));
+    assert!(request.contains("authorization: basic"), "{request}");
+    assert!(!request.contains("bearer"), "{request}");
 }
 
 #[tokio::test]
 async fn requests_lists_incoming_and_outgoing() {
     let answer: Value = json!({ "incoming": [person()], "outgoing": [] });
-    let (base, _) = service(vec![("GET /api/v1/friends/requests", 200, answer.clone())]).await;
+    let (base, _) = service(vec![(
+        "GET /api/v1/players/u1/friends/requests",
+        200,
+        answer.clone(),
+    )])
+    .await;
     let (status, body) = send(
         &app(&base),
         Method::GET,
@@ -205,7 +220,7 @@ async fn requests_lists_incoming_and_outgoing() {
 #[tokio::test]
 async fn sending_by_username_and_by_code_answers_the_result() {
     let (base, seen) = service(vec![(
-        "POST /api/v1/friends/requests",
+        "POST /api/v1/players/u1/friends/requests",
         200,
         json!({ "result": "requested", "sub": "u2" }),
     )])
@@ -264,12 +279,24 @@ async fn sending_needs_exactly_one_of_username_and_code() {
 #[tokio::test]
 async fn accept_decline_cancel_remove_block_and_unblock_each_hit_their_endpoint() {
     let (base, seen) = service(vec![
-        ("POST /api/v1/friends/requests/u2/accept", 204, Value::Null),
-        ("POST /api/v1/friends/requests/u3/decline", 204, Value::Null),
-        ("DELETE /api/v1/friends/requests/u4", 204, Value::Null),
-        ("DELETE /api/v1/friends/u5", 204, Value::Null),
-        ("POST /api/v1/blocks", 204, Value::Null),
-        ("DELETE /api/v1/blocks/u6", 204, Value::Null),
+        (
+            "POST /api/v1/players/u1/friends/requests/u2/accept",
+            204,
+            Value::Null,
+        ),
+        (
+            "POST /api/v1/players/u1/friends/requests/u3/decline",
+            204,
+            Value::Null,
+        ),
+        (
+            "DELETE /api/v1/players/u1/friends/requests/u4",
+            204,
+            Value::Null,
+        ),
+        ("DELETE /api/v1/players/u1/friends/u5", 204, Value::Null),
+        ("PUT /api/v1/players/u1/blocks/u7", 204, Value::Null),
+        ("DELETE /api/v1/players/u1/blocks/u6", 204, Value::Null),
     ])
     .await;
     let a: Router = app(&base);
@@ -295,26 +322,25 @@ async fn accept_decline_cancel_remove_block_and_unblock_each_hit_their_endpoint(
         .map(|r| r.lines().next().unwrap().to_owned())
         .collect();
     let expected: Vec<String> = [
-        "POST /api/v1/friends/requests/u2/accept HTTP/1.1",
-        "POST /api/v1/friends/requests/u3/decline HTTP/1.1",
-        "DELETE /api/v1/friends/requests/u4 HTTP/1.1",
-        "DELETE /api/v1/friends/u5 HTTP/1.1",
-        "POST /api/v1/blocks HTTP/1.1",
-        "DELETE /api/v1/blocks/u6 HTTP/1.1",
+        "POST /api/v1/players/u1/friends/requests/u2/accept HTTP/1.1",
+        "POST /api/v1/players/u1/friends/requests/u3/decline HTTP/1.1",
+        "DELETE /api/v1/players/u1/friends/requests/u4 HTTP/1.1",
+        "DELETE /api/v1/players/u1/friends/u5 HTTP/1.1",
+        "PUT /api/v1/players/u1/blocks/u7 HTTP/1.1",
+        "DELETE /api/v1/players/u1/blocks/u6 HTTP/1.1",
     ]
     .map(String::from)
     .to_vec();
     assert_eq!(expected, lines);
-    assert!(seen.lock().unwrap()[4].contains(r#"{"sub":"u7"}"#));
 }
 
 #[tokio::test]
 async fn blocks_and_relationships_are_read_through() {
     let blocks: Value = json!({ "blocked": [person()], "hidden": ["u2"] });
     let (base, _) = service(vec![
-        ("GET /api/v1/blocks", 200, blocks.clone()),
+        ("GET /api/v1/players/u1/blocks", 200, blocks.clone()),
         (
-            "GET /api/v1/friends/relationships?subs=u2%2Cu3",
+            "GET /api/v1/players/u1/friends/relationships?subs=u2%2Cu3",
             200,
             json!({ "relationships": { "u2": "friends", "u3": "none" } }),
         ),
@@ -351,26 +377,26 @@ async fn blocks_and_relationships_are_read_through() {
 async fn accounts_errors_become_clear_json_errors() {
     let (base, _) = service(vec![
         (
-            "POST /api/v1/friends/requests",
+            "POST /api/v1/players/u1/friends/requests",
             429,
-            json!({ "error": "That's a lot of requests. Please wait an hour." }),
+            json!({ "error": "rate_limited", "message": "That's a lot of requests. Please wait an hour." }),
         ),
         (
-            "POST /api/v1/friends/requests/u2/accept",
+            "POST /api/v1/players/u1/friends/requests/u2/accept",
             400,
-            json!({ "error": "That request is gone." }),
+            json!({ "error": "bad_request", "message": "That request is gone." }),
         ),
         (
-            "DELETE /api/v1/friends/u2",
+            "DELETE /api/v1/players/u1/friends/u2",
             401,
             json!({ "error": "invalid_token" }),
         ),
         (
-            "DELETE /api/v1/friends/u3",
+            "DELETE /api/v1/players/u1/friends/u3",
             403,
             json!({ "error": "insufficient_scope" }),
         ),
-        ("GET /api/v1/friends", 500, Value::Null),
+        ("GET /api/v1/players/u1/friends", 500, Value::Null),
     ])
     .await;
     let a: Router = app(&base);
@@ -422,7 +448,7 @@ const ACCEPT: &str = "/api/v1/friends/requests/u2/accept";
 
 async fn accept_with(headers: &[(&str, &str)]) -> (StatusCode, usize) {
     let (base, seen) = service(vec![(
-        "POST /api/v1/friends/requests/u2/accept",
+        "POST /api/v1/players/u1/friends/requests/u2/accept",
         204,
         Value::Null,
     )])
@@ -525,14 +551,14 @@ async fn an_id_that_could_leave_the_friends_paths_is_refused_before_any_call() {
 async fn conflicts_and_unprocessable_answers_keep_their_meaning() {
     let (base, _) = service(vec![
         (
-            "DELETE /api/v1/friends/u2",
+            "DELETE /api/v1/players/u1/friends/u2",
             409,
-            json!({ "error": "Already changed." }),
+            json!({ "error": "conflict", "message": "Already changed." }),
         ),
         (
-            "DELETE /api/v1/friends/u3",
+            "DELETE /api/v1/players/u1/friends/u3",
             422,
-            json!({ "error": "Can't do that." }),
+            json!({ "error": "unprocessable", "message": "Can't do that." }),
         ),
     ])
     .await;

@@ -195,6 +195,18 @@ mod tests {
     }
 
     #[test]
+    fn data_and_javascript_targets_are_refused() {
+        let c: Config = config();
+        for bad in [
+            "data:text/html,<script>alert(1)</script>",
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+        ] {
+            assert_eq!(None, post_logout_target(&c, bad), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn a_deeply_nested_blob_url_is_refused_without_crashing() {
         assert_eq!(
             None,

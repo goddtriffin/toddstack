@@ -6,7 +6,6 @@ use std::sync::Arc;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, Header, Validation, decode, decode_header};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::jwks::Keys;
 use crate::login::{PendingLogin, parse_callback};
@@ -185,8 +184,8 @@ impl<'de> Deserialize<'de> for Visibility {
     }
 }
 
-/// Verified ID token claims.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+/// Verified ID token claims. `Debug` prints `email` as `"[redacted]"`.
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 pub struct IdClaims {
     /// The person's permanent id. Key everything on this.
     pub sub: String,
@@ -211,6 +210,31 @@ pub struct IdClaims {
     /// [`Visibility::Normal`].
     #[serde(default, rename = "toddgriffin_visibility")]
     pub visibility: Visibility,
+}
+
+impl std::fmt::Debug for IdClaims {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IdClaims")
+            .field("sub", &self.sub)
+            .field("username", &self.username)
+            .field("name", &self.name)
+            .field("picture", &self.picture)
+            .field(
+                "email",
+                if self.email.is_some() {
+                    &REDACTED as &dyn std::fmt::Debug
+                } else {
+                    &None::<&str>
+                },
+            )
+            .field("email_verified", &self.email_verified)
+            .field("auth_time", &self.auth_time)
+            .field("amr", &self.amr)
+            .field("nonce", &self.nonce)
+            .field("sid", &self.sid)
+            .field("visibility", &self.visibility)
+            .finish()
+    }
 }
 
 impl IdClaims {
@@ -253,7 +277,7 @@ impl AccessClaims {
     }
 }
 
-/// A finished sign-in.
+/// A finished sign-in. `Debug` redacts the tokens and the email.
 #[derive(Clone, Debug)]
 pub struct SignedIn {
     pub claims: IdClaims,
@@ -553,29 +577,6 @@ impl Accounts {
             return Err(Error::InvalidToken(String::from("token revoked")));
         }
         Ok(claims)
-    }
-
-    /// The person's profile from `/me`, with their access token.
-    ///
-    /// Deprecated: a project server must not hold a player's token. Use the
-    /// ID token's claims from [`Accounts::finish_login`], then
-    /// [`Accounts::player`]`(sub)?.profile()`. Removed in 0.10.0.
-    ///
-    /// # Errors
-    /// The token was refused or the request failed.
-    #[deprecated(
-        since = "0.9.0",
-        note = "use the ID token's claims, then `accounts.player(sub)?.profile()`; removed in 0.10.0"
-    )]
-    pub async fn userinfo(&self, access_token: &str) -> Result<Value> {
-        crate::friends::call(
-            self,
-            access_token,
-            reqwest::Method::GET,
-            &format!("{}/me", self.config.issuer),
-            None,
-        )
-        .await
     }
 }
 

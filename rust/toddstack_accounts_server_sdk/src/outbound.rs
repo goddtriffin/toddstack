@@ -36,7 +36,7 @@ macro_rules! scoped {
     };
 }
 
-/// Player routes: `/players/{id}<path>` for `Accounts::player`, bare `<path>` for the deprecated `Friends`.
+/// Player routes: `/players/{id}<path>` for `Accounts::player`, bare `<path>` kept for the router's older shape.
 const SCOPED: &[Scoped] = scoped![
     "GET" "/friends",
     "GET" "/friends/relationships",
@@ -569,7 +569,7 @@ mod tests {
 
     #[test]
     fn every_sdk_call_path_maps_to_a_template() {
-        // The paths `Accounts`, `Player` (under /players/{id}), the deprecated `Friends` (bare) and the OIDC calls send.
+        // The paths `Accounts`, `Player` (under /players/{id}), the bare shapes and the OIDC calls send.
         let scoped: [(Method, &str); 21] = [
             (Method::GET, "/friends"),
             (Method::GET, "/friends/relationships"),
@@ -596,7 +596,7 @@ mod tests {
         let mut paths: Vec<(Method, String)> = Vec::new();
         for (method, path) in scoped {
             paths.push((method.clone(), format!("/api/v1/players/u_1{path}")));
-            // `Friends` has no `/time-zone`, and `Player` no `/me/time-zone`; both shapes still map.
+            // Both shapes still map.
             paths.push((method, format!("/api/v1{path}")));
         }
         for (method, path) in [

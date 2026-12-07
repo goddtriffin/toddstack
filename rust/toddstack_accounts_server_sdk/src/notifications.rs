@@ -3,8 +3,7 @@
 //!
 //! [`Accounts::send_notification`], [`Accounts::cancel_notifications`],
 //! [`Accounts::notification_status`] and [`Accounts::friends_of`] authenticate as your project (HTTP Basic,
-//! a confidential client), with no person signed in. [`crate::friends::Friends::set_time_zone`]
-//! uses a person's access token instead.
+//! a confidential client), with no person signed in.
 //!
 //! The rules, so your code can lean on them:
 //!
@@ -72,7 +71,7 @@ pub struct Notification {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// `HH:MM` on the player's own clock: the next time it reads that. Needs
-    /// their time zone ([`crate::friends::Friends::set_time_zone`]); UTC if unknown.
+    /// their time zone ([`crate::player::Player::set_time_zone`]); UTC if unknown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub send_at_local: Option<String>,
     /// 1-64 characters. Replaces the player's unread item with this key, and

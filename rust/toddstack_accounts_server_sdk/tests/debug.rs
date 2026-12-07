@@ -53,8 +53,8 @@ fn a_signed_in_value_does_not_leak_through_its_token_set() {
             username: None,
             name: None,
             picture: None,
-            email: None,
-            email_verified: None,
+            email: Some(String::from("secret@example.com")),
+            email_verified: Some(true),
             auth_time: None,
             amr: Vec::new(),
             nonce: None,
@@ -71,9 +71,29 @@ fn a_signed_in_value_does_not_leak_through_its_token_set() {
             "secret-access-token",
             "secret-id-token",
             "secret-refresh-token",
+            "secret@example.com",
         ],
     );
     assert!(printed.contains("/play"), "{printed}");
+    assert!(printed.contains("email: \"[redacted]\""), "{printed}");
+}
+
+#[test]
+fn claims_without_an_email_print_none() {
+    let claims: IdClaims = IdClaims {
+        sub: String::from("u1"),
+        username: None,
+        name: None,
+        picture: None,
+        email: None,
+        email_verified: None,
+        auth_time: None,
+        amr: Vec::new(),
+        nonce: None,
+        sid: None,
+        visibility: Visibility::Normal,
+    };
+    assert!(format!("{claims:?}").contains("email: None"));
 }
 
 #[test]

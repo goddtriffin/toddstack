@@ -1,10 +1,8 @@
 //! The notification API, the device API and the time zone hint against a fake accounts API.
-#![expect(deprecated, reason = "covers `Friends`, which stays until 0.10.0")]
 
 use std::sync::{Arc, Mutex};
 
 use toddstack_accounts_server_sdk::devices::{Device, DeviceKind, Environment, Platform};
-use toddstack_accounts_server_sdk::friends::Friends;
 use toddstack_accounts_server_sdk::notifications::{
     Counts, Notification, Outcome, Receipt, Recipient, Status,
 };
@@ -299,26 +297,6 @@ async fn a_public_client_cannot_send_notifications() {
 }
 
 #[tokio::test]
-async fn the_time_zone_hint_is_a_put_with_the_persons_token() {
-    let (issuer, seen) = service(vec![(204, "")]).await;
-    let accounts: Accounts = accounts(&issuer, None);
-    Friends::new(&accounts, "tok")
-        .set_time_zone("America/Chicago")
-        .await
-        .unwrap();
-    let request: String = seen.lock().unwrap()[0].clone();
-    assert!(
-        request.starts_with("PUT /api/v1/me/time-zone HTTP/1.1"),
-        "{request}"
-    );
-    assert!(request.contains("authorization: Bearer tok"), "{request}");
-    assert!(
-        request.ends_with(r#"{"time_zone":"America/Chicago"}"#),
-        "{request}"
-    );
-}
-
-#[tokio::test]
 async fn the_inbox_and_event_answers_carry_the_new_fields() {
     let (issuer, _seen) = service(vec![
         (
@@ -331,17 +309,20 @@ async fn the_inbox_and_event_answers_carry_the_new_fields() {
         ),
     ])
     .await;
-    let accounts: Accounts = accounts(&issuer, None);
-    let friends: Friends<'_> = Friends::new(&accounts, "tok");
-    let inbox = friends.inbox_with_unread(20).await.unwrap();
+    let accounts: Accounts = accounts(&issuer, Some("secret"));
+    let player = accounts.player("u1").unwrap();
+    let inbox = player.inbox(20).await.unwrap();
     assert_eq!(None, inbox.items[0].client_id);
     assert_eq!(1, inbox.unread.unwrap().account);
-    let result = friends
-        .post_event_result(&toddstack_accounts_server_sdk::friends::Event {
-            kind: String::from("k"),
-            title: String::from("t"),
-            ..Default::default()
-        })
+    let result = player
+        .post_event(
+            &toddstack_accounts_server_sdk::friends::Event {
+                kind: String::from("k"),
+                title: String::from("t"),
+                ..Default::default()
+            },
+            "key-1",
+        )
         .await
         .unwrap();
     assert_eq!((2, 1), (result.delivered, result.dropped));
