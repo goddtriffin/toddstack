@@ -47,7 +47,6 @@ checks), so rotation never rejects a valid token.
 | `accounts.refresh(token)` | New tokens; `Error::TokenRefused` means sign in again (expired, reused, or the person removed your app) |
 | `accounts.revoke(token)` | Revokes a refresh token (and its family); `sign_out` does this for you |
 | `accounts.verify_access_token(token)` | For your API: checks `typ`, issuer, audience = your client id, expiry |
-| `accounts.userinfo(token)` | The profile JSON |
 | `return_to::safe(path)` | Keeps redirects on your site |
 | `config.account_url("/account")` | A link to the accounts site tagged `?client=<your id>`: use it for every link there ("Edit profile and account", "Account settings"), so the page shows "Back to <your project>" and Todd sees where people came from |
 
@@ -192,36 +191,15 @@ After startup only webhooks keep the set current (a revoked family's access toke
 minutes). A mass revocation is cheap: `Revocations::revoke_many` takes a batch under one lock and expired entries are
 pruned at most every 10 s.
 
-## Friends and events (deprecated)
+## Events and the inbox
 
-**Deprecated, removed in 0.10.0.** `Friends` calls the bearer API with a player's access token, which a project server
-must not hold. Use `accounts.player(sub)` (above): the same method names, with `post_event` taking an idempotency key.
-`userinfo` is deprecated the same way: use the ID token's claims from `finish_login`, then `player(sub)?.profile()`.
+The person can mute your project's events, one kind or all (`player.mute("daily_completed")`, `player.mute(ALL_KINDS)`,
+`unmute`, `mutes()`), here or in Account Center.
 
-### The deprecated token-based API
-
-```rust
-use toddstack_accounts_server_sdk::friends::{Event, Friends};
-
-let friends = Friends::new(&accounts, &access_token);
-let list = friends.list().await?;          // only friends who also use your app
-friends.request_by_username("alex").await?;
-friends.post_event(&Event {
-    kind: String::from("beat_your_score"),
-    title: String::from("Alex beat your high score"),
-    body: String::from("4,200 points in today's daily"),
-    collapse_key: Some(String::from("daily-2026-11-14")),
-    ..Event::default()
-}).await?;                                  // needs scope friends:events
-```
-
-The person can mute your app's events, one kind or all (`friends.mute("daily_completed")`,
-`friends.mute(ALL_KINDS)`, `unmute`, `mutes()`), here or in Account Center.
-
-`inbox_with_unread(limit)` returns `Inbox { items, unread: Some(Unread { project, account, total }) }`: `total` is your
-badge. An item with `client_id: None` is an account-level item from the service itself ("alex accepted your friend
-request"): it shows in every project, is one item read everywhere at once, and is never muted or dropped.
-`post_event_result` returns `EventResult { delivered, dropped, counts }` where `post_event` returns only `delivered`.
+`player.inbox(limit)` returns `Inbox { items, unread: Some(Unread { project, account, total }), next_cursor }`: `total`
+is your badge. An item with `client_id: None` is an account-level item from the service itself ("alex accepted your
+friend request"): it shows in every project, is one item read everywhere at once, and is never muted or dropped.
+`post_event` returns `EventResult { replayed, delivered, dropped, counts }`.
 
 A block overrides everything (no requests or events either way). Events go to friends' inboxes (`inbox()`),
 and will also go out as push notifications once the native apps exist.
@@ -232,11 +210,10 @@ Every project can list, send, accept, decline, cancel, remove, block and unblock
 apps, not only on accounts.toddgriffin.me. Enable the `axum` feature and mount one router; it forwards each call to
 the accounts service, so no browser or app ever sees accounts credentials. Implement `FriendsAuth::player_sub` and the
 router acts for that player over the Server API (`accounts.player(sub)`) with your client credentials: no player token
-is stored (the config needs its client secret, and the player's `friends` scope applies as usual). The token path
-(`FriendsAuth::access_token`, forwarded with `Friends`) still works but is deprecated.
+is stored (the config needs its client secret, and the player's `friends` scope applies as usual).
 
 ```toml
-toddstack-accounts-server-sdk = { version = "0.11", features = ["axum"] }
+toddstack-accounts-server-sdk = { version = "0.13", features = ["axum"] }
 ```
 
 ```rust
@@ -244,14 +221,10 @@ use toddstack_accounts_server_sdk::friends_router::{self, Credential, FriendsAut
 
 struct MyAuth { /* your sessions */ }
 impl FriendsAuth for MyAuth {
-    // Preferred: the caller's `sub` and the credential kind that proved it (the string is ignored: pass an empty
-    // one). Cookie writes get the same-origin check. None falls back to `access_token`.
+    // The caller's `sub` and the credential kind that proved it (the string is ignored: pass an empty one).
+    // Cookie writes get the same-origin check. None is a guest or signed-out caller (they get 401).
     async fn player_sub(&self, headers: &axum::http::HeaderMap) -> Option<(String, Credential)> { /* ... */ }
 
-    // Deprecated: the caller's accounts access token (refresh it if expired) and the credential that proved it:
-    // Credential::Cookie(token) for your session cookie, Credential::Bearer(token) for the native app's
-    // `Authorization: Bearer` app token. None for a guest or signed-out caller (they get 401).
-    async fn access_token(&self, headers: &axum::http::HeaderMap) -> Option<Credential> { /* ... */ }
     fn public_origin(&self) -> &str { "https://www.boggledygook.com" }
 }
 
@@ -279,7 +252,7 @@ requests an hour), `accounts_unavailable` (502). A `sub` that isn't 1 to 64 of `
 
 Writes authenticated by a cookie must be provably same-origin: `Sec-Fetch-Site: same-origin`, or, without that header,
 an `Origin` equal to `public_origin`. `same-site`, `cross-site`, `none`, or neither header, is `cross_site` (403). The
-check follows the credential `player_sub` (or `access_token`) reports, not the request's headers, so a `Bearer` header cannot excuse a
+check follows the credential `player_sub` reports, not the request's headers, so a `Bearer` header cannot excuse a
 cookie. `Credential::Bearer` (native apps) is exempt, as a forged cross-site request cannot carry it. The
 routes sit beside, not on top of, a project's `/api/v1/app/*` sign-in routes. Your web UI uses the TypeScript
 `FriendsClient`.
@@ -291,7 +264,7 @@ Your server sends notifications as your project (client credentials, so `Config:
 ```rust
 use toddstack_accounts_server_sdk::notifications::{Notification, Recipient};
 
-friends.set_time_zone("America/Chicago").await?; // the person's token; from their browser or device, for send_at_local
+accounts.player(&sub)?.set_time_zone("America/Chicago").await?; // from their browser or device, for send_at_local
 
 let mut streak = Notification::new(
     Recipient::User(sub.clone()), // or Recipient::FriendsOf(sub) or Recipient::AllPlayers
@@ -373,11 +346,11 @@ accounts.unregister_device(Platform::Ios, &token_hex).await?; // sign-out; fine 
 ```rust
 use toddstack_accounts_server_sdk::friends::Relationship;
 
-let found = friends.relationships(&[&alex_sub, &sam_sub]).await?; // any number; sent 100 per call
-let label = match friends.relationship(&alex_sub).await? {
+let found = player.relationships(&[&alex_sub, &sam_sub]).await?; // any number; sent 100 per call
+let label = match player.relationship(&alex_sub).await? {
     Relationship::Friends => "Friends",
-    Relationship::RequestSent => "Requested",       // friends.cancel(sub) takes it back
-    Relationship::RequestReceived => "Accept",      // friends.accept(sub)
+    Relationship::RequestSent => "Requested",       // player.cancel(sub) takes it back
+    Relationship::RequestReceived => "Accept",      // player.accept(sub)
     Relationship::Blocked => "Unblock",             // the person blocked them
     _ => "Add friend",
 };
@@ -393,7 +366,7 @@ A block is silent: nobody is told. Keep the two apart yourself in friends lists,
 (not leaderboards) with `blocks()`:
 
 ```rust
-let blocks = friends.blocks().await?;
+let blocks = player.blocks().await?;
 // blocks.blocked: people this person blocked, for an Unblock list.
 // blocks.hidden: everyone blocked either way; hide them, never say why.
 let visible: Vec<_> = playing_now.into_iter().filter(|p| !blocks.hidden.contains(&p.sub)).collect();
@@ -402,7 +375,7 @@ let visible: Vec<_> = playing_now.into_iter().filter(|p| !blocks.hidden.contains
 ## Reports
 
 Report a username, picture or behaviour to Todd's review queue. Your server reports for a signed-in player with
-`player.report(..)` (their `sub` goes as `reporter_sub`; the deprecated `friends.report` uses their own token); a guest
+`player.report(..)` (their `sub` goes as `reporter_sub`); a guest
 has no token, so your server reports for them with your client secret:
 
 ```rust
@@ -426,7 +399,7 @@ it's open succeeds and changes nothing, so always show the same thanks.
 ## Retries
 
 This is the canonical retry rule: at most 3 retries (4 attempts), waiting 0.5 s, 1 s and 2 s with +-25% jitter. Reads
-from the accounts service (the signing keys, `userinfo`, and every friends `GET`) are retried on an intermittent
+from the accounts service (the signing keys and every `Player` read) are retried on an intermittent
 failure: a connection error, a timeout, a 5xx, a 408 or a 429. Each attempt has its own deadline (3 s for a read). A
 `Retry-After` of up to 5 s is waited out in place of the backoff; a longer one ends the retries. A retry starts only
 if it can finish within 15 s of the first attempt. A 4xx other than 408 and 429 is an answer and is never retried. After the last retry you get the plain error.
@@ -482,15 +455,7 @@ notification calls. Now: 3 retries (4 attempts), 0.5 s, 1 s, 2 s with +-25% jitt
 
 ## Breaking changes
 
-**Unreleased**: the periodic revocation poll is gone (webhooks plus one startup reconcile). Removed
-`Accounts::start_revocation_poller`, `start_revocation_poller_with`, `with_revocation_poller`, `revocation::RevocationPoller`,
-`PollerOptions`, `OnError` and `POLL_INTERVAL`; use `Accounts::new` then `accounts.reconcile_revocations().await?` at boot.
-`poll_revocations` stays (one request). `verify_id_token` now refuses an access token (`typ: at+jwt`, or `client_id`/`scope`
-claims with no `auth_time`). `Debug` on `TokenSet`, `PendingLogin`, `logout::Options` and `devices::Device` prints
-`"[redacted]"` for tokens, the PKCE verifier, `state`, `nonce` and push tokens. `post_logout_target` refuses any URL that isn't
-`http` or `https`, and `url` is now `2.5.9` or later (RUSTSEC-2026-0592). An unreachable accounts service no longer makes
-every token check re-fetch the signing keys: while they are stale, a fetch is tried at most once a minute and checks fail fast
-in between.
+**0.13.0** (breaking: the deprecated bearer-token API is gone, and the revocation poller is replaced by one startup reconcile). Removed, all deprecated since 0.9.0: `friends::Friends` (every method), `Accounts::userinfo` and `FriendsAuth::access_token`; implement `FriendsAuth::player_sub` and use `accounts.player(sub)?` (ID token claims from `finish_login`, then `player(sub)?.profile()`, replaces `userinfo`). `friends_router` now always acts as your project over the Server API, so a router with no `player_sub` answers `401`. The `friends` module stays for the types `Player` speaks in (`Person`, `Event`, `Inbox`, `Relationship`, ..., `is_valid_id`, `ALL_KINDS`). No `#[deprecated]` item is left in the crate. Also: `url` is now `2.5.9` or later (RUSTSEC-2026-0592), and `post_logout_target` refuses any URL that isn't `http` or `https`. `verify_id_token` now refuses an access token (`typ: at+jwt`, or `client_id`/`scope` claims with no `auth_time`). `Debug` on `TokenSet`, `PendingLogin`, `logout::Options` and `devices::Device` prints `"[redacted]"` for tokens, the PKCE verifier, `state`, `nonce` and push tokens, and on `IdClaims` (so `SignedIn`) for `email`. An unreachable accounts service no longer makes every token check re-fetch the signing keys: while they are stale, a fetch is tried at most once a minute and checks fail fast in between. After a failed fetch with stale keys, token checks therefore fail for up to 60 s, even once the service is back. The periodic revocation poll is gone (webhooks plus one startup reconcile): removed `Accounts::start_revocation_poller`, `start_revocation_poller_with`, `with_revocation_poller`, `revocation::RevocationPoller`, `PollerOptions`, `OnError` and `POLL_INTERVAL`; call `accounts.reconcile_revocations().await?` (or `reconcile_revocations_with(startup_backoff)`) once at boot, before serving. `poll_revocations` stays (one request).
 
 **0.9.0**: added `Accounts::player` (the Server API), `report_as_player`, `revocation` (`Revocations`, the poller,
 `Accounts::handle_webhook`) and `EventKind::TokensRevoked`. `verify_access_token` now also refuses a token whose

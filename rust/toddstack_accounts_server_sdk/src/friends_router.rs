@@ -8,10 +8,8 @@
 //! You supply the one thing this crate cannot know: who the caller is
 //! ([`FriendsAuth`]). Answer [`FriendsAuth::player_sub`] and the router acts
 //! for that player over the Server API with your client credentials
-//! ([`Accounts::player`]), so you store no accounts token. The older
-//! [`FriendsAuth::access_token`] (forwarding the person's own token) still
-//! works but is deprecated and goes in 0.10.0. Guests and signed-out callers
-//! get `401`.
+//! ([`Accounts::player`]), so you store no accounts token. Guests and
+//! signed-out callers get `401`.
 //!
 //! ```ignore
 //! let app = Router::new().merge(friends_router::router(accounts, Arc::new(my_auth)));
@@ -19,11 +17,6 @@
 //!
 //! Every route lives under [`BASE`] and answers JSON. Errors are
 //! `{"error": <code>, "message": <text for the person>}`; see [`Failure`].
-
-#![expect(
-    deprecated,
-    reason = "still serves the token-based `FriendsAuth::access_token`; removed in 0.10.0"
-)]
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -39,9 +32,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::Error;
-use crate::friends::{
-    Blocks, Friends, MAX_RELATIONSHIPS_PER_CALL, Person, Relationship, Requests, Sent, is_valid_id,
-};
+use crate::friends::{MAX_RELATIONSHIPS_PER_CALL, Sent, is_valid_id};
 use crate::player::Player;
 use crate::tokens::Accounts;
 
@@ -53,37 +44,16 @@ pub const BASE: &str = "/api/v1/friends";
 /// `Bearer` app token is not, so only cookie writes get the same-origin check.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Credential {
-    /// Authenticated by a session cookie: its accounts access token.
+    /// Authenticated by a session cookie. The string is ignored: pass an empty one.
     Cookie(String),
-    /// Authenticated by an `Authorization: Bearer` app token (native apps): its accounts access token.
+    /// Authenticated by an `Authorization: Bearer` app token (native apps). The string is ignored: pass an empty one.
     Bearer(String),
-}
-
-impl Credential {
-    fn token(&self) -> &str {
-        match self {
-            Self::Cookie(t) | Self::Bearer(t) => t,
-        }
-    }
 }
 
 /// Who is calling, for the router. Implement it over your sessions.
 pub trait FriendsAuth: Send + Sync + 'static {
-    /// The caller's accounts access token (scope `friends`, refreshed if it
-    /// expired) and which credential proved it; `None` for a guest or
-    /// signed-out caller (the default). Only asked when `player_sub` has no answer. Report [`Credential::Cookie`] whenever a cookie
-    /// authenticated the request, even if a `Bearer` header is also present.
-    #[deprecated(
-        since = "0.9.0",
-        note = "implement `player_sub`: the router then acts for the player with your client credentials"
-    )]
-    fn access_token(&self, headers: &HeaderMap) -> impl Future<Output = Option<Credential>> + Send {
-        let _ = headers;
-        std::future::ready(None)
-    }
-
-    /// The caller's `sub` and which credential proved it; `None` for a guest or signed-out caller, or to fall
-    /// back to [`FriendsAuth::access_token`]. When it answers, the router acts for that player over the Server API
+    /// The caller's `sub` and which credential proved it; `None` for a guest or signed-out caller.
+    /// When it answers, the router acts for that player over the Server API
     /// ([`Accounts::player`]) with your client credentials, so no player token is needed (the client secret is).
     /// Only the credential's kind matters here (a cookie write gets the same-origin check); its string is ignored,
     /// so pass an empty one. Report [`Credential::Cookie`] whenever a cookie authenticated the request.
@@ -248,113 +218,18 @@ fn same_origin<A: FriendsAuth>(auth: &A, headers: &HeaderMap) -> bool {
         .is_some_and(|origin| origin == auth.public_origin())
 }
 
-/// Who the router acts for on one request: the player over the Server API, or a person's own access token.
-enum Act<'a> {
-    Player(Player<'a>),
-    Token(&'a Accounts, String),
-}
-
-impl Act<'_> {
-    async fn list(&self) -> Result<Vec<Person>, Error> {
-        match self {
-            Self::Player(p) => p.friends().await,
-            Self::Token(a, t) => Friends::new(a, t).list().await,
-        }
-    }
-
-    async fn requests(&self) -> Result<Requests, Error> {
-        match self {
-            Self::Player(p) => p.requests().await,
-            Self::Token(a, t) => Friends::new(a, t).requests().await,
-        }
-    }
-
-    async fn request_by_username(&self, username: &str) -> Result<Sent, Error> {
-        match self {
-            Self::Player(p) => p.request_by_username(username).await,
-            Self::Token(a, t) => Friends::new(a, t).request_by_username(username).await,
-        }
-    }
-
-    async fn request_by_code(&self, code: &str) -> Result<Sent, Error> {
-        match self {
-            Self::Player(p) => p.request_by_code(code).await,
-            Self::Token(a, t) => Friends::new(a, t).request_by_code(code).await,
-        }
-    }
-
-    async fn accept(&self, sub: &str) -> Result<(), Error> {
-        match self {
-            Self::Player(p) => p.accept(sub).await,
-            Self::Token(a, t) => Friends::new(a, t).accept(sub).await,
-        }
-    }
-
-    async fn decline(&self, sub: &str) -> Result<(), Error> {
-        match self {
-            Self::Player(p) => p.decline(sub).await,
-            Self::Token(a, t) => Friends::new(a, t).decline(sub).await,
-        }
-    }
-
-    async fn cancel(&self, sub: &str) -> Result<(), Error> {
-        match self {
-            Self::Player(p) => p.cancel(sub).await,
-            Self::Token(a, t) => Friends::new(a, t).cancel(sub).await,
-        }
-    }
-
-    async fn remove(&self, sub: &str) -> Result<(), Error> {
-        match self {
-            Self::Player(p) => p.remove(sub).await,
-            Self::Token(a, t) => Friends::new(a, t).remove(sub).await,
-        }
-    }
-
-    async fn relationships(&self, subs: &[&str]) -> Result<HashMap<String, Relationship>, Error> {
-        match self {
-            Self::Player(p) => p.relationships(subs).await,
-            Self::Token(a, t) => Friends::new(a, t).relationships(subs).await,
-        }
-    }
-
-    async fn blocks(&self) -> Result<Blocks, Error> {
-        match self {
-            Self::Player(p) => p.blocks().await,
-            Self::Token(a, t) => Friends::new(a, t).blocks().await,
-        }
-    }
-
-    async fn block(&self, sub: &str) -> Result<(), Error> {
-        match self {
-            Self::Player(p) => p.block(sub).await,
-            Self::Token(a, t) => Friends::new(a, t).block(sub).await,
-        }
-    }
-
-    async fn unblock(&self, sub: &str) -> Result<(), Error> {
-        match self {
-            Self::Player(p) => p.unblock(sub).await,
-            Self::Token(a, t) => Friends::new(a, t).unblock(sub).await,
-        }
-    }
-}
-
 async fn actor<'a, A: FriendsAuth>(
     shared: &'a Shared<A>,
     headers: &HeaderMap,
     write: bool,
-) -> Result<Act<'a>, Box<Response>> {
-    let (credential, player): (Credential, Option<String>) =
-        if let Some((sub, credential)) = shared.auth.player_sub(headers).await {
-            (credential, Some(sub))
-        } else {
-            let credential: Credential =
-                shared.auth.access_token(headers).await.ok_or_else(|| {
-                    Box::new(Failure::AccountRequired.respond("Sign in to use friends."))
-                })?;
-            (credential, None)
-        };
+) -> Result<Player<'a>, Box<Response>> {
+    let Some((sub, credential)): Option<(String, Credential)> =
+        shared.auth.player_sub(headers).await
+    else {
+        return Err(Box::new(
+            Failure::AccountRequired.respond("Sign in to use friends."),
+        ));
+    };
     if write
         && matches!(credential, Credential::Cookie(_))
         && !same_origin(shared.auth.as_ref(), headers)
@@ -363,14 +238,7 @@ async fn actor<'a, A: FriendsAuth>(
             Failure::CrossSite.respond("That request came from another site."),
         ));
     }
-    match player {
-        Some(sub) => shared
-            .accounts
-            .player(&sub)
-            .map(Act::Player)
-            .map_err(|e| Box::new(fail(&e))),
-        None => Ok(Act::Token(&shared.accounts, credential.token().to_owned())),
-    }
+    shared.accounts.player(&sub).map_err(|e| Box::new(fail(&e)))
 }
 
 /// A `sub` from the URL is percent-decoded by axum: refuse anything that isn't a plain id before it reaches a path.
@@ -394,18 +262,18 @@ fn done(result: Result<(), Error>) -> Response {
 type St<A> = State<Arc<Shared<A>>>;
 
 async fn list<A: FriendsAuth>(State(s): St<A>, headers: HeaderMap) -> Response {
-    let act: Act<'_> = match actor(&s, &headers, false).await {
+    let act: Player<'_> = match actor(&s, &headers, false).await {
         Ok(t) => t,
         Err(r) => return *r,
     };
-    match act.list().await {
+    match act.friends().await {
         Ok(friends) => Json(json!({ "friends": friends })).into_response(),
         Err(e) => fail(&e),
     }
 }
 
 async fn requests<A: FriendsAuth>(State(s): St<A>, headers: HeaderMap) -> Response {
-    let act: Act<'_> = match actor(&s, &headers, false).await {
+    let act: Player<'_> = match actor(&s, &headers, false).await {
         Ok(t) => t,
         Err(r) => return *r,
     };
@@ -426,14 +294,14 @@ async fn send<A: FriendsAuth>(
     headers: HeaderMap,
     body: Result<Json<SendBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let act: Act<'_> = match actor(&s, &headers, true).await {
+    let act: Player<'_> = match actor(&s, &headers, true).await {
         Ok(t) => t,
         Err(r) => return *r,
     };
     let Ok(Json(body)) = body else {
         return Failure::BadRequest.respond("Send a username or a friend code.");
     };
-    let friends: &Act<'_> = &act;
+    let friends: &Player<'_> = &act;
     let sent: Result<Sent, Error> = match (body.username, body.friend_code) {
         (Some(username), None) => friends.request_by_username(&username).await,
         (None, Some(code)) => friends.request_by_code(&code).await,
@@ -450,7 +318,7 @@ async fn accept<A: FriendsAuth>(
     headers: HeaderMap,
     Path(sub): Path<String>,
 ) -> Response {
-    let act: Act<'_> = match actor(&s, &headers, true).await {
+    let act: Player<'_> = match actor(&s, &headers, true).await {
         Ok(t) => t,
         Err(r) => return *r,
     };
@@ -465,7 +333,7 @@ async fn decline<A: FriendsAuth>(
     headers: HeaderMap,
     Path(sub): Path<String>,
 ) -> Response {
-    let act: Act<'_> = match actor(&s, &headers, true).await {
+    let act: Player<'_> = match actor(&s, &headers, true).await {
         Ok(t) => t,
         Err(r) => return *r,
     };
@@ -480,7 +348,7 @@ async fn cancel<A: FriendsAuth>(
     headers: HeaderMap,
     Path(sub): Path<String>,
 ) -> Response {
-    let act: Act<'_> = match actor(&s, &headers, true).await {
+    let act: Player<'_> = match actor(&s, &headers, true).await {
         Ok(t) => t,
         Err(r) => return *r,
     };
@@ -495,7 +363,7 @@ async fn remove<A: FriendsAuth>(
     headers: HeaderMap,
     Path(sub): Path<String>,
 ) -> Response {
-    let act: Act<'_> = match actor(&s, &headers, true).await {
+    let act: Player<'_> = match actor(&s, &headers, true).await {
         Ok(t) => t,
         Err(r) => return *r,
     };
@@ -515,7 +383,7 @@ async fn relationships<A: FriendsAuth>(
     headers: HeaderMap,
     Query(query): Query<RelationshipsQuery>,
 ) -> Response {
-    let act: Act<'_> = match actor(&s, &headers, false).await {
+    let act: Player<'_> = match actor(&s, &headers, false).await {
         Ok(t) => t,
         Err(r) => return *r,
     };
@@ -537,7 +405,7 @@ async fn relationships<A: FriendsAuth>(
 }
 
 async fn blocks<A: FriendsAuth>(State(s): St<A>, headers: HeaderMap) -> Response {
-    let act: Act<'_> = match actor(&s, &headers, false).await {
+    let act: Player<'_> = match actor(&s, &headers, false).await {
         Ok(t) => t,
         Err(r) => return *r,
     };
@@ -557,7 +425,7 @@ async fn block<A: FriendsAuth>(
     headers: HeaderMap,
     body: Result<Json<BlockBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let act: Act<'_> = match actor(&s, &headers, true).await {
+    let act: Player<'_> = match actor(&s, &headers, true).await {
         Ok(t) => t,
         Err(r) => return *r,
     };
@@ -575,7 +443,7 @@ async fn unblock<A: FriendsAuth>(
     headers: HeaderMap,
     Path(sub): Path<String>,
 ) -> Response {
-    let act: Act<'_> = match actor(&s, &headers, true).await {
+    let act: Player<'_> = match actor(&s, &headers, true).await {
         Ok(t) => t,
         Err(r) => return *r,
     };

@@ -13,8 +13,7 @@
 //!   zone, reports), as your project, never with the player's token.
 //! - [`revocation`]: verifying access tokens locally and refusing a revoked
 //!   one at once (webhook plus a startup reconcile).
-//! - [`friends`]: the friends, blocks, events and inbox API with a player's
-//!   token. **Deprecated**: removed in 0.10.0, use [`player`].
+//! - [`friends`]: the people, event and inbox types [`player`] speaks in.
 //! - `friends_router` (feature `axum`): in-app friend requests as one mountable axum router.
 //! - [`notifications`]: sending notifications to players from your server, and
 //!   the time zone hint behind `send_at_local`.
