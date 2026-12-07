@@ -54,7 +54,7 @@ impl DeviceKind {
 }
 
 /// A device to register with [`Accounts::register_device`].
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, PartialEq, Eq)]
 pub struct Device {
     /// The player's `sub`; they must have signed in to your project.
     pub sub: String,
@@ -67,6 +67,19 @@ pub struct Device {
     /// Left at `Alert` it isn't sent, so older services see the request they always did.
     #[serde(skip_serializing_if = "DeviceKind::is_alert")]
     pub kind: DeviceKind,
+}
+
+impl std::fmt::Debug for Device {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Device")
+            .field("sub", &self.sub)
+            .field("platform", &self.platform)
+            .field("token", &crate::tokens::REDACTED)
+            .field("app_id", &self.app_id)
+            .field("environment", &self.environment)
+            .field("kind", &self.kind)
+            .finish()
+    }
 }
 
 impl Accounts {

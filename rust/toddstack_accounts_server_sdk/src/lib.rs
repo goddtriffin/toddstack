@@ -12,7 +12,7 @@
 //!   signed-in player (profile, friends, blocks, events, inbox, mutes, time
 //!   zone, reports), as your project, never with the player's token.
 //! - [`revocation`]: verifying access tokens locally and refusing a revoked
-//!   one at once (webhook plus poller).
+//!   one at once (webhook plus a startup reconcile).
 //! - [`friends`]: the friends, blocks, events and inbox API with a player's
 //!   token. **Deprecated**: removed in 0.10.0, use [`player`].
 //! - `friends_router` (feature `axum`): in-app friend requests as one mountable axum router.

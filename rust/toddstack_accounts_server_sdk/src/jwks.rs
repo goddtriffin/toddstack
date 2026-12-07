@@ -1,7 +1,9 @@
 //! The accounts service's published signing keys, cached. Keys rotate on a
 //! schedule (a new key is published before it signs), so an unknown `kid`
-//! triggers a refetch, at most once a minute whether or not it succeeds: a
-//! burst of tokens with made-up `kid`s can't turn into a burst of fetches.
+//! triggers a refetch, and so does a stale set (older than an hour); either
+//! way at most once a minute whether or not it succeeds: a burst of tokens
+//! with made-up `kid`s, or an unreachable accounts service, can't turn into a
+//! burst of fetches.
 //! Concurrent callers share one fetch and its outcome.
 
 use std::sync::RwLock;
@@ -119,15 +121,22 @@ impl Keys {
             if cache.attempts != seen {
                 return cache.fresh_lookup(kid);
             }
-            if cache.fresh() {
-                if let Some(key) = cache.lookup(kid) {
-                    return Ok(key);
-                }
-                if !cache.may_refetch() {
-                    return Err(unknown());
-                }
-                cache.refetched_at = Some(Instant::now());
+            if cache.fresh()
+                && let Some(key) = cache.lookup(kid)
+            {
+                return Ok(key);
             }
+            // Fresh or stale, a fetch is at most one a minute, failed or not:
+            // while accounts is down, stale keys fail fast instead of every
+            // check waiting out a full retry budget.
+            if !cache.may_refetch() {
+                return if cache.fresh() {
+                    Err(unknown())
+                } else {
+                    cache.fresh_lookup(kid)
+                };
+            }
+            cache.refetched_at = Some(Instant::now());
         }
         let fetched: Result<JwkSet> = self.fetch(http).await;
         let mut cache = self.cache.write().map_err(|_| poisoned())?;
@@ -330,6 +339,46 @@ mod tests {
 
         assert!(keys.get(&http, "old").await.is_err());
         assert_eq!(2, server.hits());
+    }
+
+    #[tokio::test]
+    async fn a_stale_cache_with_accounts_down_fails_fast_after_one_fetch_sequence() {
+        let server: Server = Server::start(&[jwk(1, "old")]).await;
+        let keys: Keys = fast(&server);
+        let http: reqwest::Client = reqwest::Client::new();
+        keys.get(&http, "old").await.unwrap();
+        backdate(&keys, REFRESH_EVERY + Duration::from_secs(1));
+        server.status.store(503, Ordering::SeqCst);
+
+        assert!(keys.get(&http, "old").await.is_err());
+        // One fetch of four attempts (a 503 is retried).
+        assert_eq!(5, server.hits());
+        let started: Instant = Instant::now();
+        for _ in 0..5 {
+            assert!(matches!(
+                keys.get(&http, "old").await,
+                Err(Error::InvalidToken(_))
+            ));
+        }
+        assert!(started.elapsed() < Duration::from_millis(200));
+        assert_eq!(5, server.hits());
+    }
+
+    #[tokio::test]
+    async fn a_stale_cache_is_fetched_again_once_the_minute_has_passed_and_recovers() {
+        let server: Server = Server::start(&[jwk(1, "old")]).await;
+        let keys: Keys = fast(&server);
+        let http: reqwest::Client = reqwest::Client::new();
+        keys.get(&http, "old").await.unwrap();
+        backdate(&keys, REFRESH_EVERY + Duration::from_secs(1));
+        server.status.store(503, Ordering::SeqCst);
+        assert!(keys.get(&http, "old").await.is_err());
+        {
+            let mut cache = keys.cache.write().unwrap();
+            cache.refetched_at = Instant::now().checked_sub(PAST_MIN_REFETCH);
+        }
+        server.status.store(200, Ordering::SeqCst);
+        keys.get(&http, "old").await.unwrap();
     }
 
     #[tokio::test]

@@ -13,7 +13,7 @@ use crate::Error;
 use crate::tokens::Config;
 
 /// What to put on the end-session URL.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Options<'a> {
     /// The raw ID token from sign-in ([`crate::TokenSet::id_token`], expired
     /// is fine), which you keep with your session. Sent as `id_token_hint`;
@@ -33,6 +33,20 @@ pub struct Options<'a> {
     pub local_only: bool,
 }
 
+impl std::fmt::Debug for Options<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Options")
+            .field(
+                "id_token_hint",
+                &self.id_token_hint.map(|_| crate::tokens::REDACTED),
+            )
+            .field("post_logout_redirect_uri", &self.post_logout_redirect_uri)
+            .field("state", &self.state.map(|_| crate::tokens::REDACTED))
+            .field("local_only", &self.local_only)
+            .finish()
+    }
+}
+
 /// The absolute post-logout URL for `target`, if it stays on your site (the
 /// origin of `config.redirect_uri`).
 #[must_use]
@@ -42,6 +56,11 @@ pub fn post_logout_target(config: &Config, target: &str) -> Option<String> {
         Some(path) => base.join(&path).ok()?,
         None => url::Url::parse(target).ok()?,
     };
+    // Scheme first: `Url::origin()` recurses once per nesting level of a
+    // `blob:` URL and overflows the stack in url 2.5.8 (RUSTSEC-2026-0592).
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
     let same_site: bool = url.origin() == base.origin()
         && url.username().is_empty()
         && url.password().is_none()
@@ -173,6 +192,32 @@ mod tests {
         ] {
             assert_eq!(None, post_logout_target(&c, bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_deeply_nested_blob_url_is_refused_without_crashing() {
+        assert_eq!(
+            None,
+            post_logout_target(&config(), &"blob:".repeat(100_000))
+        );
+        assert_eq!(
+            None,
+            post_logout_target(&config(), "blob:https://www.boggledygook.com/x")
+        );
+    }
+
+    #[test]
+    fn debug_never_prints_the_id_token_hint_or_state() {
+        let options: Options<'_> = Options {
+            id_token_hint: Some("hint-secret-jwt"),
+            post_logout_redirect_uri: Some("/bye"),
+            state: Some("state-secret"),
+            local_only: true,
+        };
+        let printed: String = format!("{options:?} {options:#?}");
+        assert!(!printed.contains("hint-secret-jwt"), "{printed}");
+        assert!(!printed.contains("state-secret"), "{printed}");
+        assert!(printed.contains("/bye"), "{printed}");
     }
 
     #[test]
