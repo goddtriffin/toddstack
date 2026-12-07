@@ -14,6 +14,9 @@ use crate::logout::{self, SignOut};
 use crate::revocation::Revocations;
 use crate::{Error, ISSUER, LOCAL_BASE_URL, Result};
 
+/// What `Debug` prints in place of a secret.
+pub(crate) const REDACTED: &str = "[redacted]";
+
 /// Your app's registration with the accounts service.
 #[derive(Clone)]
 pub struct Config {
@@ -108,7 +111,7 @@ fn check_url(url: &str) -> Result<()> {
 }
 
 /// The token endpoint's answer.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct TokenSet {
     pub access_token: String,
     /// The raw signed ID token. Keep it with your session: sign-out sends it
@@ -120,6 +123,25 @@ pub struct TokenSet {
     pub refresh_token: Option<String>,
     pub expires_in: u64,
     pub scope: String,
+}
+
+impl std::fmt::Debug for TokenSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenSet")
+            .field("access_token", &REDACTED)
+            .field("id_token", &REDACTED)
+            .field(
+                "refresh_token",
+                if self.refresh_token.is_some() {
+                    &REDACTED as &dyn std::fmt::Debug
+                } else {
+                    &None::<&str>
+                },
+            )
+            .field("expires_in", &self.expires_in)
+            .field("scope", &self.scope)
+            .finish()
+    }
 }
 
 /// How the service treats an account. Review accounts (the App Store and Play
@@ -197,6 +219,16 @@ impl IdClaims {
     pub const fn is_review(&self) -> bool {
         self.visibility.is_review()
     }
+}
+
+/// An ID token's claims plus the two an access token carries and an ID token
+/// never does, so `verify_id_token` can refuse one that lost its `typ`.
+#[derive(Deserialize)]
+struct IdWire {
+    #[serde(flatten)]
+    claims: IdClaims,
+    client_id: Option<String>,
+    scope: Option<String>,
 }
 
 /// Verified access token claims (RFC 9068).
@@ -467,12 +499,31 @@ impl Accounts {
     }
 
     /// Verifies an ID token: signature, ES256, issuer, audience (your client
-    /// id), expiry, and the nonce when given.
+    /// id), expiry, and the nonce when given. An access token (`typ: at+jwt`,
+    /// same key, issuer and audience) is refused: it proves a 10-minute grant
+    /// to call an API, not that the person just signed in.
     ///
     /// # Errors
     /// [`Error::InvalidToken`].
     pub async fn verify_id_token(&self, token: &str, nonce: Option<&str>) -> Result<IdClaims> {
-        let claims: IdClaims = self.decode(token, None).await?;
+        let header: Header =
+            decode_header(token).map_err(|e| Error::InvalidToken(e.to_string()))?;
+        if header
+            .typ
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case("at+jwt"))
+        {
+            return Err(Error::InvalidToken(String::from(
+                "an access token is not an ID token",
+            )));
+        }
+        let wire: IdWire = self.decode(token, None).await?;
+        if (wire.client_id.is_some() || wire.scope.is_some()) && wire.claims.auth_time.is_none() {
+            return Err(Error::InvalidToken(String::from(
+                "an access token is not an ID token",
+            )));
+        }
+        let claims: IdClaims = wire.claims;
         if let Some(nonce) = nonce
             && claims.nonce.as_deref() != Some(nonce)
         {
@@ -486,7 +537,7 @@ impl Accounts {
     /// id, expiry (30 s of clock skew allowed). Tokens issued to other apps
     /// are refused, and so is a token whose `fam` has been revoked (see
     /// [`crate::revocation`]; the set is fed by [`Accounts::handle_webhook`]
-    /// and [`Accounts::start_revocation_poller`]). The signing keys are
+    /// and [`Accounts::reconcile_revocations`]). The signing keys are
     /// fetched from `/oidc/jwks`, cached, and refetched on an unknown `kid`.
     /// Never calls the accounts service per token.
     ///

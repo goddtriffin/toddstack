@@ -11,16 +11,27 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::tokens::Config;
+use crate::tokens::{Config, REDACTED};
 
 /// What to remember between [`start`] and the callback.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PendingLogin {
     pub state: String,
     pub nonce: String,
     pub verifier: String,
     /// Where to go after sign-in: a path on your site, already checked.
     pub return_to: Option<String>,
+}
+
+impl std::fmt::Debug for PendingLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingLogin")
+            .field("state", &REDACTED)
+            .field("nonce", &REDACTED)
+            .field("verifier", &REDACTED)
+            .field("return_to", &self.return_to)
+            .finish()
+    }
 }
 
 /// 32 random bytes, base64url.

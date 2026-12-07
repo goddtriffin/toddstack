@@ -203,3 +203,47 @@ async fn access_tokens_need_their_type_and_scopes_read() {
             .is_err()
     );
 }
+
+fn access_claims() -> Value {
+    json!({
+        "iss": ISSUER, "aud": "boggledygook", "client_id": "boggledygook",
+        "sub": "u1", "scope": "openid friends", "iat": now(), "exp": now() + 600, "jti": "j1"
+    })
+}
+
+#[tokio::test]
+async fn an_access_token_is_not_accepted_as_an_id_token() {
+    let s: Signer = signer();
+    let a: Accounts = accounts(&s);
+    for typ in ["at+jwt", "AT+JWT"] {
+        let token: String = sign(&s, &access_claims(), Some(typ));
+        assert!(
+            matches!(
+                a.verify_id_token(&token, None).await,
+                Err(Error::InvalidToken(_))
+            ),
+            "typ {typ}"
+        );
+    }
+    // Even with the `typ` stripped, its claims give it away.
+    assert!(matches!(
+        a.verify_id_token(&sign(&s, &access_claims(), None), None)
+            .await,
+        Err(Error::InvalidToken(_))
+    ));
+}
+
+#[tokio::test]
+async fn an_id_token_with_auth_time_still_verifies() {
+    let s: Signer = signer();
+    let mut claims: Value = id_claims();
+    claims["auth_time"] = json!(now());
+    let verified = accounts(&s)
+        .verify_id_token(&sign(&s, &claims, Some("JWT")), Some("n1"))
+        .await
+        .unwrap();
+    assert_eq!(
+        Some(claims["auth_time"].as_i64().unwrap()),
+        verified.auth_time
+    );
+}

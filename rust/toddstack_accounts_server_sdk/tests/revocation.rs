@@ -1,9 +1,9 @@
 //! Local access-token verification with instant logout: the revoked-families
-//! set, fed by the `tokens.revoked` webhook and the poller.
+//! set, fed by the `tokens.revoked` webhook and the startup reconcile.
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::Fake;
@@ -14,7 +14,7 @@ use p256::SecretKey;
 use p256::pkcs8::EncodePrivateKey;
 use serde_json::{Value, json};
 use sha2::Sha256;
-use toddstack_accounts_server_sdk::revocation::{PollerOptions, Revocations};
+use toddstack_accounts_server_sdk::revocation::Revocations;
 use toddstack_accounts_server_sdk::{Accounts, Config, Error};
 
 const KID: &str = "test-key";
@@ -250,42 +250,21 @@ async fn a_poll_records_families_dedupes_repeats_and_moves_the_cursor() {
 }
 
 #[tokio::test]
-async fn the_poller_polls_at_startup_before_returning_then_keeps_polling_until_dropped() {
+async fn the_startup_reconcile_lands_before_returning_and_never_polls_again() {
     let s: Signer = signer();
-    let fake: Fake = Fake::start(move |n, _| {
-        let fam: String = format!("f{n}");
-        (
-            200,
-            json!({
-                "families": [{ "fam": fam, "expires_at": rfc3339(now() + 600) }],
-                "now": rfc3339(now()),
-            })
-            .to_string(),
-        )
-    })
-    .await;
+    let fake: Fake = Fake::start(move |n, _| ok_poll(&format!("f{n}"))).await;
     let accounts: Arc<Accounts> = accounts(&s, &fake.issuer);
-    let poller = accounts
-        .start_revocation_poller_with(PollerOptions {
-            interval: Duration::from_millis(30),
-            on_error: None,
-            startup_backoff: Duration::from_millis(1),
-        })
-        .await
-        .unwrap();
-    // The startup poll is awaited: its family is already refused.
-    assert!(accounts.revocations().is_revoked("f0"));
-    tokio::time::sleep(Duration::from_millis(250)).await;
-    assert!(
-        accounts.revocations().is_revoked("f2"),
-        "{:?}",
-        fake.requests().len()
+    assert_eq!(
+        1,
+        accounts
+            .reconcile_revocations_with(Duration::from_millis(1))
+            .await
+            .unwrap()
     );
-    drop(poller);
-    tokio::time::sleep(Duration::from_millis(60)).await;
-    let before: usize = fake.requests().len();
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert_eq!(before, fake.requests().len());
+    // Awaited: its family is already refused.
+    assert!(accounts.revocations().is_revoked("f0"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(1, fake.requests().len());
 }
 
 fn ok_poll(fam: &str) -> (u16, String) {
@@ -306,20 +285,14 @@ fn failing() -> (u16, String) {
     )
 }
 
-fn quick(on_error: Option<toddstack_accounts_server_sdk::revocation::OnError>) -> PollerOptions {
-    PollerOptions {
-        interval: Duration::from_millis(30),
-        on_error,
-        startup_backoff: Duration::from_millis(1),
-    }
-}
+const QUICK: Duration = Duration::from_millis(1);
 
 #[tokio::test]
-async fn a_failed_startup_poll_is_an_error_after_three_tries_so_the_caller_decides() {
+async fn a_failed_startup_reconcile_is_an_error_after_three_tries_so_the_caller_decides() {
     let s: Signer = signer();
     let fake: Fake = Fake::start(|_, _| failing()).await;
     let accounts: Arc<Accounts> = accounts(&s, &fake.issuer);
-    let started = accounts.start_revocation_poller_with(quick(None)).await;
+    let started = accounts.reconcile_revocations_with(QUICK).await;
     assert!(
         matches!(started, Err(Error::Api { status: 500, .. })),
         "{started:?}"
@@ -329,91 +302,12 @@ async fn a_failed_startup_poll_is_an_error_after_three_tries_so_the_caller_decid
 }
 
 #[tokio::test]
-async fn a_startup_poll_that_fails_once_is_retried_and_the_poller_starts() {
+async fn a_startup_reconcile_that_fails_once_is_retried_and_lands() {
     let s: Signer = signer();
     let fake: Fake = Fake::start(|n, _| if n < 3 { failing() } else { ok_poll("late") }).await;
     let accounts: Arc<Accounts> = accounts(&s, &fake.issuer);
-    let poller = accounts
-        .start_revocation_poller_with(quick(None))
-        .await
-        .unwrap();
+    accounts.reconcile_revocations_with(QUICK).await.unwrap();
     assert!(accounts.revocations().is_revoked("late"));
-    assert!(poller.last_success().is_some());
-}
-
-#[tokio::test]
-async fn a_failing_poll_reaches_on_error_keeps_verifying_and_recovers() {
-    let s: Signer = signer();
-    // The startup poll lands; the next few fail, then it recovers.
-    let fake: Fake = Fake::start(|n, _| match n {
-        0 => ok_poll("first"),
-        1..=4 => failing(),
-        _ => ok_poll("late"),
-    })
-    .await;
-    let accounts: Arc<Accounts> = accounts(&s, &fake.issuer);
-    let errors: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let heard: Arc<Mutex<Vec<String>>> = Arc::clone(&errors);
-    let poller = accounts
-        .start_revocation_poller_with(quick(Some(Arc::new(move |e: &Error| {
-            heard.lock().unwrap().push(e.to_string());
-        }))))
-        .await
-        .unwrap();
-    assert!(
-        accounts
-            .verify_access_token(&token(&s, &fake.issuer, Some("late"), now() + 600))
-            .await
-            .is_ok()
-    );
-    tokio::time::sleep(Duration::from_secs(8)).await;
-    assert!(!errors.lock().unwrap().is_empty());
-    assert!(accounts.revocations().is_revoked("late"));
-    drop(poller);
-}
-
-#[tokio::test]
-async fn a_panicking_on_error_does_not_stop_the_poller() {
-    let s: Signer = signer();
-    let fake: Fake = Fake::start(|n, _| match n {
-        0 => ok_poll("first"),
-        1..=4 => failing(),
-        _ => ok_poll("after"),
-    })
-    .await;
-    let accounts: Arc<Accounts> = accounts(&s, &fake.issuer);
-    let calls: Arc<Mutex<u32>> = Arc::new(Mutex::new(0));
-    let counted: Arc<Mutex<u32>> = Arc::clone(&calls);
-    let poller = accounts
-        .start_revocation_poller_with(quick(Some(Arc::new(move |_: &Error| {
-            *counted.lock().unwrap() += 1;
-            panic!("the hook is broken");
-        }))))
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_secs(8)).await;
-    assert!(*calls.lock().unwrap() >= 1);
-    assert!(
-        accounts.revocations().is_revoked("after"),
-        "the poll died after on_error panicked"
-    );
-    drop(poller);
-}
-
-#[tokio::test]
-async fn last_success_moves_forward_with_each_good_poll() {
-    let s: Signer = signer();
-    let fake: Fake = Fake::start(|n, _| ok_poll(&format!("f{n}"))).await;
-    let accounts: Arc<Accounts> = accounts(&s, &fake.issuer);
-    let before: i64 = now() - 1;
-    let poller = accounts
-        .start_revocation_poller_with(quick(None))
-        .await
-        .unwrap();
-    let first: i64 = poller.last_success().unwrap().as_second();
-    assert!(first > before);
-    tokio::time::sleep(Duration::from_millis(1_300)).await;
-    assert!(poller.last_success().unwrap().as_second() > first);
 }
 
 #[test]
@@ -447,7 +341,7 @@ fn config_debug_never_prints_the_client_secret() {
 }
 
 #[tokio::test]
-async fn the_poller_needs_the_client_secret() {
+async fn the_reconcile_needs_the_client_secret() {
     let accounts: Arc<Accounts> = Arc::new(
         Accounts::with_keys(
             Config {
@@ -461,7 +355,7 @@ async fn the_poller_needs_the_client_secret() {
         .unwrap(),
     );
     assert!(matches!(
-        accounts.start_revocation_poller().await,
+        accounts.reconcile_revocations().await,
         Err(Error::Config(_))
     ));
 }

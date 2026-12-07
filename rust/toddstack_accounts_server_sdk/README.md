@@ -174,23 +174,23 @@ A native app sends its accounts access token to your server, which checks it wit
 on an unknown `kid`), `iss`, `aud` (your client id) and `exp` (30 s of skew), and reads `sub` and `fam` (the token
 family). Local checks can't see a sign-out, so accounts pushes revocations and the client refuses a token whose `fam`
 is revoked. Two feeds fill one in-memory set (`accounts.revocations()`), deduplicated by `fam` and kept until each
-entry's `expires_at`:
+entry's `expires_at`: the signed `tokens.revoked` webhook, and one reconcile at startup. There is no periodic poll.
 
 ```rust
-// Starts the poll (once now, awaited, then every 30 s) and gives you the client to share. Errors if the first
-// poll still fails after 3 quick tries (a few seconds): until a poll lands, revoked tokens verify, so you decide
-// whether to boot without instant logout.
-let (accounts, _poller) = Accounts::with_revocation_poller(config).await?; // keep _poller alive
+let accounts = Arc::new(Accounts::new(config)?);
+
+// At boot, before serving: catches up on families revoked while you were down (the last 15 minutes). Retried
+// twice more (a few seconds); if it still fails you get the error, and until one lands revoked tokens verify, so
+// you decide whether to boot without it. Needs the client secret.
+accounts.reconcile_revocations().await?;
 
 // In your webhook route: verifies the signature, then records `tokens.revoked` families at once.
 let event = accounts.handle_webhook(secret, signature_header, body)?;
 ```
 
-`start_revocation_poller_with(PollerOptions { interval, on_error, startup_backoff })` runs the poll on an existing
-`Arc<Accounts>`; after startup, `on_error` hears each failed poll (it is retried; verification keeps working meanwhile;
-a panic in it is caught, so the poll never dies). `poller.last_success()` is the time of the last good poll, for a
-health check. Dropping the poller stops it. A mass revocation is cheap: `Revocations::revoke_many` takes a batch under
-one lock and expired entries are pruned at most every 10 s.
+After startup only webhooks keep the set current (a revoked family's access tokens die on their own within 10
+minutes). A mass revocation is cheap: `Revocations::revoke_many` takes a batch under one lock and expired entries are
+pruned at most every 10 s.
 
 ## Friends and events (deprecated)
 
@@ -481,6 +481,16 @@ notification calls. Now: 3 retries (4 attempts), 0.5 s, 1 s, 2 s with +-25% jitt
 **0.9.2** (additive, nothing breaks): `Accounts::profile_by_sub`, `Accounts::profile_by_username` and `player::PublicProfile`. A blank sub or username is `not_found` locally, with no request.
 
 ## Breaking changes
+
+**Unreleased**: the periodic revocation poll is gone (webhooks plus one startup reconcile). Removed
+`Accounts::start_revocation_poller`, `start_revocation_poller_with`, `with_revocation_poller`, `revocation::RevocationPoller`,
+`PollerOptions`, `OnError` and `POLL_INTERVAL`; use `Accounts::new` then `accounts.reconcile_revocations().await?` at boot.
+`poll_revocations` stays (one request). `verify_id_token` now refuses an access token (`typ: at+jwt`, or `client_id`/`scope`
+claims with no `auth_time`). `Debug` on `TokenSet`, `PendingLogin`, `logout::Options` and `devices::Device` prints
+`"[redacted]"` for tokens, the PKCE verifier, `state`, `nonce` and push tokens. `post_logout_target` refuses any URL that isn't
+`http` or `https`, and `url` is now `2.5.9` or later (RUSTSEC-2026-0592). An unreachable accounts service no longer makes
+every token check re-fetch the signing keys: while they are stale, a fetch is tried at most once a minute and checks fail fast
+in between.
 
 **0.9.0**: added `Accounts::player` (the Server API), `report_as_player`, `revocation` (`Revocations`, the poller,
 `Accounts::handle_webhook`) and `EventKind::TokensRevoked`. `verify_access_token` now also refuses a token whose

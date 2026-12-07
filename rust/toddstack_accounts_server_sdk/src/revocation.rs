@@ -2,23 +2,26 @@
 //!
 //! [`Accounts::verify_access_token`] never calls the accounts service, so on
 //! its own it cannot see a sign-out. The service tells you which token
-//! families (`fam`) are dead, two ways, and both feed one in-memory set that
+//! families (`fam`) are dead, and both feeds fill one in-memory set that
 //! `verify_access_token` consults:
 //!
 //! - the signed `tokens.revoked` webhook ([`Accounts::handle_webhook`], or
-//!   [`Revocations::apply`] if you verify webhooks yourself), and
-//! - a poll of `GET /api/v1/revoked-tokens` at startup and every 30 seconds,
-//!   the backup for a missed webhook ([`Accounts::start_revocation_poller`]).
+//!   [`Revocations::apply`] if you verify webhooks yourself): the live feed, and
+//! - one reconcile at startup ([`Accounts::reconcile_revocations`]) that
+//!   catches up on what was revoked while your server was down (the last 15
+//!   minutes, the longest an access token lives).
 //!
-//! The easy wiring is one call:
+//! There is no periodic poll: after startup only webhooks feed the set, and a
+//! revoked family's access tokens die on their own within 10 minutes.
 //!
 //! ```no_run
 //! # async fn example() -> Result<(), toddstack_accounts_server_sdk::Error> {
+//! use std::sync::Arc;
 //! use toddstack_accounts_server_sdk::{Accounts, Config};
 //!
 //! let config = Config::toddgriffin("boggledygook", Some(String::from("secret")), "https://x/cb");
-//! // Keep `_poller` alive for as long as the server runs; dropping it stops the poll.
-//! let (accounts, _poller) = Accounts::with_revocation_poller(config).await?;
+//! let accounts = Arc::new(Accounts::new(config)?);
+//! accounts.reconcile_revocations().await?; // at boot, before serving
 //! # let token = "";
 //! let claims = accounts.verify_access_token(token).await?; // refuses a revoked `fam`
 //! # let _ = claims;
@@ -26,17 +29,14 @@
 //! ```
 //!
 //! Entries are kept until their `expires_at` (when the family's last access
-//! token has died), so the set stays small. The set is empty until the first
-//! poll lands, so [`Accounts::start_revocation_poller`] awaits it (retrying
-//! quickly, about 3 tries over a few seconds) and returns an error if it
-//! still fails: you decide whether to start without instant logout or refuse
-//! to boot. After that, if accounts is unreachable, verification keeps
-//! working (fail open), `on_error` hears about each failed poll, and
-//! [`RevocationPoller::last_success`] tells a health check how stale the set is.
+//! token has died), so the set stays small. The set is empty until the
+//! reconcile lands, so [`Accounts::reconcile_revocations`] retries quickly
+//! (about 3 tries over a few seconds) and returns an error if it still fails:
+//! you decide whether to start without it or refuse to boot. After that, if
+//! accounts is unreachable, verification keeps working (fail open) and only
+//! webhooks protect you.
 
 use std::collections::HashMap;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -47,11 +47,8 @@ use crate::tokens::Accounts;
 use crate::webhook::{self, EventKind};
 use crate::{Error, Result};
 
-/// Tries at the startup poll before giving up.
+/// Tries at the startup reconcile before giving up.
 const STARTUP_TRIES: u32 = 3;
-
-/// How often the poller asks for new revocations.
-pub const POLL_INTERVAL: Duration = Duration::from_secs(30);
 
 /// How long a family from a webhook is kept: the access token lifetime (10
 /// minutes) plus the service's own margin, rounded up. The webhook carries no
@@ -75,7 +72,7 @@ struct Held {
 }
 
 /// The token families known to be revoked, shared between the webhook handler,
-/// the poller and token verification. Cheap to share; deduplicated by `fam`.
+/// the startup reconcile and token verification. Cheap to share; deduplicated by `fam`.
 #[derive(Debug, Default)]
 pub struct Revocations {
     held: RwLock<Held>,
@@ -168,62 +165,6 @@ fn unix(rfc3339: &str) -> Option<i64> {
         .map(jiff::Timestamp::as_second)
 }
 
-/// What happens to a failed poll.
-pub type OnError = Arc<dyn Fn(&Error) + Send + Sync>;
-
-/// How the poller runs. [`Default`] is the production setting (every
-/// [`POLL_INTERVAL`], failures ignored, startup retried after 1 s then 2 s).
-#[derive(Clone)]
-pub struct PollerOptions {
-    pub interval: Duration,
-    /// Called with each failed poll (the poller retries on its own). Log it.
-    /// A panic in it is caught: the poller keeps polling.
-    pub on_error: Option<OnError>,
-    /// The wait before the second startup try; the third waits twice as long.
-    pub startup_backoff: Duration,
-}
-
-impl Default for PollerOptions {
-    fn default() -> Self {
-        Self {
-            interval: POLL_INTERVAL,
-            on_error: None,
-            startup_backoff: Duration::from_secs(1),
-        }
-    }
-}
-
-/// The running poll. Dropping it (or [`RevocationPoller::stop`]) stops it.
-#[derive(Debug)]
-pub struct RevocationPoller {
-    task: tokio::task::JoinHandle<()>,
-    /// Unix seconds of the last good poll.
-    last_success: Arc<AtomicI64>,
-}
-
-impl RevocationPoller {
-    pub fn stop(self) {
-        drop(self);
-    }
-
-    /// When the last poll succeeded (the startup poll counts). For a health
-    /// check: a stale value means revocations may be missed and only webhooks
-    /// are protecting you.
-    #[must_use]
-    pub fn last_success(&self) -> Option<jiff::Timestamp> {
-        match self.last_success.load(Ordering::Relaxed) {
-            0 => None,
-            second => jiff::Timestamp::from_second(second).ok(),
-        }
-    }
-}
-
-impl Drop for RevocationPoller {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
 impl Accounts {
     /// The set of revoked families this client checks tokens against.
     #[must_use]
@@ -234,8 +175,8 @@ impl Accounts {
     /// One poll of `GET /api/v1/revoked-tokens`: records the families it lists
     /// and moves `cursor` to the service's clock for the next call (start with
     /// `None`: the service answers the last 15 minutes). Returns how many
-    /// families the answer listed. [`Accounts::start_revocation_poller`] does
-    /// this for you.
+    /// families the answer listed. [`Accounts::reconcile_revocations`] does
+    /// this for you at startup.
     ///
     /// # Errors
     /// No client secret, or the API refused or failed.
@@ -268,79 +209,47 @@ impl Accounts {
         Ok(polled.families.len())
     }
 
-    /// Starts the backup poll: one poll now (awaited, so tokens revoked before
-    /// this process started are already refused when it returns), then one
-    /// every 30 seconds. Needs the client secret. Keep the handle for as long
-    /// as the server runs.
+    /// Catches up on revocations at startup: one request now (retried twice
+    /// more, after `startup_backoff` and twice that), so tokens revoked before
+    /// this process started are already refused when it returns. Call it once
+    /// at boot, before serving; webhooks ([`Accounts::handle_webhook`]) keep
+    /// the set current after that. Needs the client secret. Returns how many
+    /// families the service listed.
     ///
     /// # Errors
-    /// [`Error::Config`] without a client secret. If the first poll still
-    /// fails after 3 tries (a few seconds), its error: until a poll lands,
-    /// revoked tokens verify, so you choose whether to run without it. Later
-    /// failed polls are not errors: they go to `on_error` and are retried.
-    pub async fn start_revocation_poller(self: &Arc<Self>) -> Result<RevocationPoller> {
-        self.start_revocation_poller_with(PollerOptions::default())
+    /// [`Error::Config`] without a client secret. If it still fails after 3
+    /// tries (a few seconds), the last error: until one lands, revoked tokens
+    /// verify, so you choose whether to run without it.
+    pub async fn reconcile_revocations(&self) -> Result<usize> {
+        self.reconcile_revocations_with(Duration::from_secs(1))
             .await
     }
 
-    /// [`Accounts::start_revocation_poller`] with a different interval or an
-    /// error hook.
+    /// [`Accounts::reconcile_revocations`] with a different wait before the
+    /// second try (the third waits twice as long).
     ///
     /// # Errors
-    /// As for [`Accounts::start_revocation_poller`].
-    pub async fn start_revocation_poller_with(
-        self: &Arc<Self>,
-        options: PollerOptions,
-    ) -> Result<RevocationPoller> {
+    /// As for [`Accounts::reconcile_revocations`].
+    pub async fn reconcile_revocations_with(&self, startup_backoff: Duration) -> Result<usize> {
         if self.config().client_secret.is_none() {
             return Err(Error::Config(String::from(
-                "polling revocations needs the client secret: set Config::client_secret",
+                "reconciling revocations needs the client secret: set Config::client_secret",
             )));
         }
         let mut cursor: Option<String> = None;
-        let mut backoff: Duration = options.startup_backoff;
-        for attempt in 1..=STARTUP_TRIES {
+        let mut backoff: Duration = startup_backoff;
+        let mut attempt: u32 = 1;
+        loop {
             match self.poll_revocations(&mut cursor).await {
-                Ok(_) => break,
+                Ok(listed) => return Ok(listed),
                 Err(error) if attempt == STARTUP_TRIES => return Err(error),
                 Err(_) => {
                     tokio::time::sleep(backoff).await;
                     backoff *= 2;
+                    attempt += 1;
                 }
             }
         }
-        let last_success: Arc<AtomicI64> = Arc::new(AtomicI64::new(now_unix()));
-        let seen: Arc<AtomicI64> = Arc::clone(&last_success);
-        let accounts: Arc<Self> = Arc::clone(self);
-        let task = tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(options.interval).await;
-                match accounts.poll_revocations(&mut cursor).await {
-                    Ok(_) => seen.store(now_unix(), Ordering::Relaxed),
-                    Err(error) => {
-                        if let Some(on_error) = &options.on_error {
-                            // User code must not be able to end the poll.
-                            let _ = catch_unwind(AssertUnwindSafe(|| on_error(&error)));
-                        }
-                    }
-                }
-            }
-        });
-        Ok(RevocationPoller { task, last_success })
-    }
-
-    /// A client that checks tokens against revocations from the start: builds
-    /// it and starts the poller. Pass the webhook handler the same `Arc`
-    /// ([`Accounts::handle_webhook`]).
-    ///
-    /// # Errors
-    /// As for [`Accounts::new`] and [`Accounts::start_revocation_poller`].
-    pub async fn with_revocation_poller(
-        config: crate::Config,
-    ) -> Result<(Arc<Self>, RevocationPoller)> {
-        let accounts: Arc<Self> = Arc::new(Self::new(config)?);
-        let poller: RevocationPoller = accounts.start_revocation_poller().await?;
-        Ok((accounts, poller))
     }
 
     /// Verifies a webhook (see [`webhook::verify`]) and, when it is
