@@ -1,8 +1,7 @@
 //! Links from your project to the accounts site, tagged with your client id.
 //!
 //! Every link to `accounts.toddgriffin.me` carries `?client=<your client id>`
-//! (the canonical pattern): the account pages then show "Back to <your
-//! project>", and Todd can see which project sent people there.
+//! (the canonical pattern): the account pages then show "Back to your project", and Todd can see which project sent people there.
 
 use crate::Config;
 

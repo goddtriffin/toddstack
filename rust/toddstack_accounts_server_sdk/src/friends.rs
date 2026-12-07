@@ -53,9 +53,9 @@ pub enum Sent {
 pub enum Relationship {
     /// "Friends".
     Friends,
-    /// The person asked them: "Requested" (take it back with [`Friends::cancel`]).
+    /// The person asked them: "Requested" (take it back with [`crate::player::Player::cancel`]).
     RequestSent,
-    /// They asked the person: "Accept" ([`Friends::accept`]).
+    /// They asked the person: "Accept" ([`crate::player::Player::accept`]).
     RequestReceived,
     /// The person blocked them: "Unblock".
     Blocked,
@@ -69,7 +69,7 @@ pub enum Relationship {
 }
 
 /// The service answers at most this many people per call;
-/// [`Friends::relationships`] splits longer lists.
+/// [`crate::player::Player::relationships`] splits longer lists.
 pub const MAX_RELATIONSHIPS_PER_CALL: usize = 100;
 
 /// An event for friends' inboxes ("Alex beat your high score").

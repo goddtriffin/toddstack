@@ -29,6 +29,8 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 # Outbound-call metrics (names and labels of webserver-base's `http_client_*`); no-ops without a recorder.
 metrics = { workspace = true }
+# Logs a Server API 401 (bad client secret) from the friends router.
+tracing = { workspace = true }
 bytes = "1.12.2"
 # 2.5.9: `Url::origin()` overflowed the stack on a deeply nested `blob:` URL (RUSTSEC-2026-0592).
 url = "2.5.9"
