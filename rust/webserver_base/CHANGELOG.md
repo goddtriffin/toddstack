@@ -2,14 +2,20 @@
 
 Earlier releases are described in the git history and the README.
 
-## 0.5.4
+## 0.6.0
 
+- Breaking: new `WebServerError::StaticSite` variant (the enum is deliberately not `#[non_exhaustive]`, so an exhaustive
+  `match` needs an arm).
 - New: `WebServer::static_site(dist)` serves a built static site (a Vite or esbuild `dist/`) from memory: every file at
   its own path, `/` as `index.html`, an `ETag` with `304`s, media types by extension (`.js`/`.mjs`, `.css`, `.wasm`,
   `.json`, images, audio, fonts; anything unknown, such as `.bin`, is `application/octet-stream`). Files whose names
   carry a bundler hash (`assets/index-D2PMriYY.css`, `chunk-AIPD2Z4A.js`) are `public, max-age=31536000, immutable`;
   everything else (`index.html`, fixed-name scripts, data files) is `no-cache`. A missing `index.html` fails the boot
-  (`WebServerError::StaticSite`). Needs only the `webserver` feature; the new `StaticSite` type is public.
+  (`WebServerError::StaticSite`). Only files listed as outputs in `.vite/manifest.json` are immutable; with no
+  manifest, a name ending in a dash and exactly eight base64url characters holding a digit and a letter is. A file
+  name that is not URL-safe ASCII (or holds `{`, `}`, a leading `:` or `*`) fails the boot naming the file;
+  dot-directories (`.vite/`) are never served; symlinks are skipped. No `Range` requests, so not for `<video>` or
+  `<audio>` streaming in Safari. Also `.ttf`, `.otf`, `.opus`, `.m4a`, `.glb`, `.gltf` media types. Needs only the `webserver` feature; the new `StaticSite` type is public.
 - New: `SecurityHeaders::cross_origin_isolation()` (off by default) sends `Cross-Origin-Opener-Policy: same-origin` and
   `Cross-Origin-Embedder-Policy: require-corp` on every response, which `SharedArrayBuffer` and WebAssembly threads
   need.
