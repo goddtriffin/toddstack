@@ -2,8 +2,14 @@
 //!
 //! Read once at boot, so the filesystem is never touched while serving and a production image can run read-only.
 //! Every file is a `GET` route at its own path, `/` is `index.html`, and anything else is the server's 404.
+//!
+//! Not for streaming media: there is no `Range` support, so Safari will not play a `<video>` or `<audio>` served from
+//! here. Short sound effects that are fetched whole (Web Audio, `decodeAudioData`) are fine.
+//!
+//! Loading rules: a file name must be plain URL-safe ASCII (`A-Z a-z 0-9 - . _ ~`), or the load fails naming the file;
+//! anything under a dot-directory (`.vite/`) is never served; symlinks are skipped, never followed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,6 +40,20 @@ pub enum StaticSiteError {
         source: io::Error,
     },
 
+    /// A file name that cannot be a route or is not plain URL-safe ASCII.
+    #[error(
+        "`{name}` cannot be served: file names must be URL-safe ASCII (letters, digits, `-`, `.`, `_`, `~`); rename it"
+    )]
+    InvalidName { name: String },
+
+    /// `.vite/manifest.json` exists but is not a Vite manifest.
+    #[error("`{}` is not a valid Vite manifest", path.display())]
+    Manifest {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+
     /// There is no `index.html`: the site has not been built.
     #[error("`{}/index.html` is missing: build the site first", dist.display())]
     MissingIndex { dist: PathBuf },
@@ -49,15 +69,11 @@ struct File {
 }
 
 impl File {
-    fn new(name: &str, body: Vec<u8>) -> Self {
+    fn new(name: &str, body: Vec<u8>, hashed: bool) -> Self {
         let etag: String = format!("\"{:016x}\"", fnv1a(&body));
         Self {
             content_type: content_type(name),
-            cache_control: if is_content_hashed(name) {
-                IMMUTABLE
-            } else {
-                REVALIDATE
-            },
+            cache_control: if hashed { IMMUTABLE } else { REVALIDATE },
             etag: HeaderValue::from_str(&etag).unwrap_or_else(|_| HeaderValue::from_static("\"\"")),
             body: Bytes::from(body),
         }
@@ -110,8 +126,13 @@ impl StaticSite {
     ///
     /// # Errors
     ///
-    /// [`StaticSiteError`] if `dist` cannot be read or has no `index.html`.
+    /// [`StaticSiteError`] if `dist` cannot be read, has no `index.html`, holds a file whose name is not URL-safe
+    /// ASCII, or has an unparsable `.vite/manifest.json`.
+    ///
+    /// Files listed as outputs in `.vite/manifest.json` are the only ones cached as immutable; without a manifest a
+    /// strict name check decides (see `is_content_hashed`). Symlinks are skipped and dot-directories are never served.
     pub fn load(dist: &Path) -> Result<Self, StaticSiteError> {
+        let manifest: Option<BTreeSet<String>> = read_manifest(dist)?;
         let mut files: BTreeMap<String, Arc<File>> = BTreeMap::new();
         let mut directories: Vec<PathBuf> = vec![dist.to_path_buf()];
 
@@ -130,20 +151,42 @@ impl StaticSite {
                         source,
                     })?;
                 let path: PathBuf = entry.path();
-                if path.is_dir() {
-                    directories.push(path);
+                let file_type: std::fs::FileType =
+                    entry
+                        .file_type()
+                        .map_err(|source: io::Error| StaticSiteError::Read {
+                            path: path.clone(),
+                            source,
+                        })?;
+                if file_type.is_symlink() {
+                    continue;
+                }
+                if file_type.is_dir() {
+                    if !entry.file_name().to_string_lossy().starts_with('.') {
+                        directories.push(path);
+                    }
                     continue;
                 }
                 let Ok(relative) = path.strip_prefix(dist) else {
                     continue;
                 };
                 let name: String = relative.to_string_lossy().replace('\\', "/");
+                if !is_valid_name(&name) {
+                    return Err(StaticSiteError::InvalidName { name });
+                }
                 let body: Vec<u8> =
                     std::fs::read(&path).map_err(|source: io::Error| StaticSiteError::Read {
                         path: path.clone(),
                         source,
                     })?;
-                files.insert(format!("/{name}"), Arc::new(File::new(&name, body)));
+                files.insert(
+                    format!("/{name}"),
+                    Arc::new(File::new(
+                        &name,
+                        body,
+                        is_content_hashed(&name, manifest.as_ref()),
+                    )),
+                );
             }
         }
 
@@ -208,21 +251,78 @@ fn content_type(name: &str) -> &'static str {
         "svg" => "image/svg+xml",
         "ico" => "image/x-icon",
         "mp3" => "audio/mpeg",
-        "ogg" => "audio/ogg",
+        "ogg" | "opus" => "audio/ogg",
         "wav" => "audio/wav",
         "mp4" => "video/mp4",
         "webm" => "video/webm",
         "woff" => "font/woff",
         "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "m4a" => "audio/mp4",
+        "glb" => "model/gltf-binary",
+        "gltf" => "model/gltf+json",
         _ => "application/octet-stream",
     }
 }
 
-/// Whether the file name carries a hash of its contents, which only a bundler's own output does: Vite and Rollup
-/// (`assets/index-D2PMriYY.css`: a dash then eight base64url characters, under `assets/`) and esbuild
-/// (`chunk-AIPD2Z4A.js`: eight upper-case letters and digits after the last dash). Fixed names such as `game.js`
-/// are never matched, so they are never cached for a year.
-fn is_content_hashed(name: &str) -> bool {
+/// Every output file a Vite manifest lists (`file`, `css`, `assets`), or `None` when there is no manifest.
+fn read_manifest(dist: &Path) -> Result<Option<BTreeSet<String>>, StaticSiteError> {
+    let path: PathBuf = dist.join(".vite").join("manifest.json");
+    let bytes: Vec<u8> = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(StaticSiteError::Read { path, source }),
+    };
+    let manifest: BTreeMap<String, ManifestEntry> =
+        serde_json::from_slice(&bytes).map_err(|source: serde_json::Error| {
+            StaticSiteError::Manifest {
+                path: path.clone(),
+                source,
+            }
+        })?;
+    let mut outputs: BTreeSet<String> = BTreeSet::new();
+    for entry in manifest.into_values() {
+        outputs.extend(entry.file);
+        outputs.extend(entry.css);
+        outputs.extend(entry.assets);
+    }
+    Ok(Some(outputs))
+}
+
+/// The output fields of one Vite manifest entry.
+#[derive(Debug, serde::Deserialize)]
+struct ManifestEntry {
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    css: Vec<String>,
+    #[serde(default)]
+    assets: Vec<String>,
+}
+
+/// Whether every path segment is plain URL-safe ASCII, which also rules out anything axum would read as a route
+/// (`{`, `}`, a leading `:` or `*`) or a percent-encoding question.
+fn is_valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.split('/').all(|segment: &str| {
+            !segment.is_empty()
+                && segment.bytes().all(|byte: u8| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')
+                })
+        })
+}
+
+/// Whether the file name carries a hash of its contents.
+///
+/// With a Vite manifest, exactly the files it lists. Without one, a deliberately narrow guess: the stem ends in a
+/// dash and exactly eight base64url characters holding at least one digit and at least one letter
+/// (`assets/index-D2PMriYY.css`, `chunk-AIPD2Z4A.js`). A hashed file wrongly treated as unhashed costs only a `304`;
+/// the reverse would pin a stale file for a year, so `level-complete.mp3` and `tile-00000001.bin` are not matched.
+fn is_content_hashed(name: &str, manifest: Option<&BTreeSet<String>>) -> bool {
+    if let Some(outputs) = manifest {
+        return outputs.contains(name);
+    }
     let file: &str = name.rsplit('/').next().unwrap_or(name);
     let Some((stem, _extension)) = file.rsplit_once('.') else {
         return false;
@@ -236,13 +336,10 @@ fn is_content_hashed(name: &str) -> bool {
         return false;
     }
     let hash: &str = &stem[split + 1..];
-    if name.starts_with("assets/") {
-        return hash
-            .bytes()
-            .all(|byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
-    }
     hash.bytes()
-        .all(|byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+        .all(|byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        && hash.bytes().any(|byte: u8| byte.is_ascii_digit())
+        && hash.bytes().any(|byte: u8| byte.is_ascii_alphabetic())
 }
 
 /// FNV-1a: fixed and dependency-free, so the same bytes give the same `ETag` in every build.
@@ -260,9 +357,9 @@ mod tests {
 
     #[test]
     fn bundler_hashed_names_are_recognised() {
-        assert!(is_content_hashed("assets/index-D2PMriYY.css"));
-        assert!(is_content_hashed("assets/earth-512-CYHm-qIS.png"));
-        assert!(is_content_hashed("script/chunk-AIPD2Z4A.js"));
+        assert!(is_content_hashed("assets/index-D2PMriYY.css", None));
+        assert!(is_content_hashed("assets/earth-512-CY1m-qIS.png", None));
+        assert!(is_content_hashed("script/chunk-AIPD2Z4A.js", None));
     }
 
     #[test]
@@ -273,9 +370,65 @@ mod tests {
             "index.html",
             "maps/ho-chi-minh-city.bin",
             "script/main.js",
+            "assets/level-complete.mp3",
+            "assets/sfx-gameover.ogg",
+            "maps/tile-00000001.bin",
+            "assets/index-12345678.css",
+            "assets/index-D2PMriY.css",
+            "assets/index-D2PMriYYY.css",
         ] {
-            assert!(!is_content_hashed(name), "{name}");
+            assert!(!is_content_hashed(name, None), "{name}");
         }
+    }
+
+    #[test]
+    fn with_a_manifest_only_its_outputs_are_hashed() {
+        let manifest: BTreeSet<String> = ["assets/index-D2PMriYY.js", "assets/logo.svg"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert!(is_content_hashed(
+            "assets/index-D2PMriYY.js",
+            Some(&manifest)
+        ));
+        assert!(is_content_hashed("assets/logo.svg", Some(&manifest)));
+        assert!(!is_content_hashed(
+            "assets/other-D2PMriYY.js",
+            Some(&manifest)
+        ));
+    }
+
+    #[test]
+    fn names_that_cannot_be_routes_are_invalid() {
+        for name in [
+            "a/{b}.js",
+            "a{.js",
+            "}.js",
+            "x/:id",
+            ":id",
+            "*rest",
+            "a/*b",
+            "caf\u{e9}.png",
+            "a b.png",
+            "a%20b",
+            "a//b",
+            "a?.js",
+        ] {
+            assert!(!is_valid_name(name), "{name}");
+        }
+        for name in ["index.html", "assets/index-D2PMriYY.css", "a_b~c.d/e.f"] {
+            assert!(is_valid_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn new_media_types() {
+        assert_eq!("font/ttf", content_type("a.ttf"));
+        assert_eq!("font/otf", content_type("a.otf"));
+        assert_eq!("audio/ogg", content_type("a.opus"));
+        assert_eq!("audio/mp4", content_type("a.m4a"));
+        assert_eq!("model/gltf-binary", content_type("a.glb"));
+        assert_eq!("model/gltf+json", content_type("a.gltf"));
     }
 
     #[test]
@@ -404,6 +557,53 @@ mod tests {
                 StatusCode::NOT_FOUND,
                 get_path(&router, "/nope", None).await.status()
             );
+        }
+
+        #[test]
+        fn an_unroutable_name_is_a_boot_error_naming_the_file() {
+            for bad in ["a{b}.js", "caf\u{e9}.png"] {
+                let dir: PathBuf = dist("badname");
+                std::fs::write(dir.join(bad), "x").expect("a file");
+                let error: StaticSiteError = StaticSite::load(&dir).expect_err("bad name");
+                assert!(matches!(error, StaticSiteError::InvalidName { .. }));
+                assert!(error.to_string().contains(bad), "{error}");
+            }
+        }
+
+        #[test]
+        fn a_manifest_decides_caching_and_dot_directories_are_not_served() {
+            let dir: PathBuf = dist("manifest");
+            std::fs::create_dir_all(dir.join(".vite")).expect("a directory");
+            std::fs::write(
+                dir.join(".vite/manifest.json"),
+                r#"{"index.html":{"file":"assets/index-D2PMriYY.js","css":["assets/index-D2PMriYY.css"],"assets":["assets/logo.svg"]}}"#,
+            )
+            .expect("a file");
+            std::fs::write(dir.join("assets/index-D2PMriYY.js"), "x").expect("a file");
+            std::fs::write(dir.join("assets/logo.svg"), "<svg/>").expect("a file");
+            std::fs::write(dir.join("assets/level-complete.mp3"), "x").expect("a file");
+            let site: StaticSite = StaticSite::load(&dir).expect("a site");
+            let cache = |path: &str| site.files[path].cache_control;
+            assert_eq!(IMMUTABLE, cache("/assets/index-D2PMriYY.js"));
+            assert_eq!(IMMUTABLE, cache("/assets/index-D2PMriYY.css"));
+            assert_eq!(IMMUTABLE, cache("/assets/logo.svg"));
+            assert_eq!(REVALIDATE, cache("/assets/level-complete.mp3"));
+            assert!(
+                !site
+                    .paths()
+                    .iter()
+                    .any(|path: &&str| path.contains(".vite"))
+            );
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn symlinks_are_skipped() {
+            let dir: PathBuf = dist("symlink");
+            std::os::unix::fs::symlink(dir.join("game.js"), dir.join("link.js")).expect("a link");
+            let site: StaticSite = StaticSite::load(&dir).expect("a site");
+            assert!(!site.paths().contains(&"/link.js"));
+            assert!(site.paths().contains(&"/game.js"));
         }
 
         #[test]
