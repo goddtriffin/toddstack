@@ -166,6 +166,7 @@ pub struct SecurityHeaders {
     referrer_policy: String,
     permissions_policy: String,
     frame_ancestors: String,
+    cross_origin_isolation: bool,
     csp: Option<ContentSecurityPolicy>,
 }
 
@@ -184,6 +185,7 @@ impl SecurityHeaders {
             referrer_policy: DEFAULT_REFERRER_POLICY.to_owned(),
             permissions_policy: DEFAULT_PERMISSIONS_POLICY.to_owned(),
             frame_ancestors: DEFAULT_FRAME_ANCESTORS.to_owned(),
+            cross_origin_isolation: false,
             csp: None,
         }
     }
@@ -207,6 +209,16 @@ impl SecurityHeaders {
     #[must_use]
     pub fn frame_ancestors(mut self, sources: &str) -> Self {
         sources.clone_into(&mut self.frame_ancestors);
+        self
+    }
+
+    /// Sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on every
+    /// response (off by default), which makes the page cross-origin isolated. Browsers expose `SharedArrayBuffer`
+    /// (a game's simulation worker, WebAssembly threads) only to isolated pages. The cost: every cross-origin
+    /// subresource must opt in with CORS or `Cross-Origin-Resource-Policy`, or the browser blocks it.
+    #[must_use]
+    pub const fn cross_origin_isolation(mut self) -> Self {
+        self.cross_origin_isolation = true;
         self
     }
 
@@ -237,6 +249,7 @@ impl SecurityHeaders {
             frame_policy: separate_frame
                 .then(|| value(&format!("frame-ancestors {}", self.frame_ancestors))),
             frame_options,
+            isolation: self.cross_origin_isolation,
             csp,
         })
     }
@@ -265,11 +278,14 @@ pub(super) struct Built {
     permissions_policy: HeaderValue,
     frame_policy: Option<HeaderValue>,
     frame_options: Option<HeaderValue>,
+    isolation: bool,
     csp: Option<(HeaderName, String, bool)>,
 }
 
 const X_FRAME_OPTIONS: HeaderName = HeaderName::from_static("x-frame-options");
 const PERMISSIONS_POLICY: HeaderName = HeaderName::from_static("permissions-policy");
+const OPENER_POLICY: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
+const EMBEDDER_POLICY: HeaderName = HeaderName::from_static("cross-origin-embedder-policy");
 
 /// `router` with the security layer, when configured.
 pub(super) fn apply(router: axum::Router, security: Option<SecurityHeaders>) -> axum::Router {
@@ -300,6 +316,10 @@ async fn layer(State(built): State<Arc<Built>>, request: Request, next: Next) ->
     );
     headers.insert(header::REFERRER_POLICY, built.referrer_policy.clone());
     headers.insert(PERMISSIONS_POLICY, built.permissions_policy.clone());
+    if built.isolation {
+        headers.insert(OPENER_POLICY, HeaderValue::from_static("same-origin"));
+        headers.insert(EMBEDDER_POLICY, HeaderValue::from_static("require-corp"));
+    }
 
     let is_html: bool = headers
         .get(header::CONTENT_TYPE)
@@ -373,6 +393,38 @@ mod tests {
             .iter()
             .map(|value: &HeaderValue| value.to_str().expect("ascii"))
             .collect()
+    }
+
+    #[tokio::test]
+    async fn isolation_is_off_by_default_and_on_every_response_when_asked() {
+        let off: Router = app(SecurityHeaders::new());
+        for path in ["/", "/api"] {
+            let response: Response = get_path(&off, path).await;
+            assert!(
+                response
+                    .headers()
+                    .get("cross-origin-opener-policy")
+                    .is_none()
+            );
+            assert!(
+                response
+                    .headers()
+                    .get("cross-origin-embedder-policy")
+                    .is_none()
+            );
+        }
+        let on: Router = app(SecurityHeaders::new().cross_origin_isolation());
+        for path in ["/", "/api"] {
+            let response: Response = get_path(&on, path).await;
+            assert_eq!(
+                vec!["same-origin"],
+                header_of(&response, "cross-origin-opener-policy")
+            );
+            assert_eq!(
+                vec!["require-corp"],
+                header_of(&response, "cross-origin-embedder-policy")
+            );
+        }
     }
 
     #[tokio::test]

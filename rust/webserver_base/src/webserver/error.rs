@@ -32,6 +32,10 @@ pub enum WebServerError {
     #[error("the browser Sentry DSN is malformed")]
     SentryDsn(#[from] crate::analytics::SentryDsnParseError),
 
+    /// A static site could not be loaded.
+    #[error(transparent)]
+    StaticSite(#[from] super::StaticSiteError),
+
     /// The server stopped with an error rather than a shutdown.
     #[error("the server stopped unexpectedly")]
     Serve(#[source] std::io::Error),

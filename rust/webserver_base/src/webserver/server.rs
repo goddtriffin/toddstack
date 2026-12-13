@@ -2,7 +2,7 @@
 
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use crate::traces::UpstreamFailure;
@@ -30,6 +30,7 @@ use super::connections::{self, ConnectionLimits};
 use super::error::WebServerError;
 use super::shutdown::{AppShutdown, DEFAULT_DRAIN_TIMEOUT, Shutdown};
 use super::state::{StateParts, WebServerState};
+use super::static_site::StaticSite;
 use super::telemetry;
 
 /// The environment variable holding the bind host.
@@ -239,6 +240,20 @@ where
     pub fn merge(mut self, router: Router<WebServerState<S>>) -> Self {
         self.router = self.router.merge(router);
         self
+    }
+
+    /// Serves a built static site (a Vite or esbuild `dist/`) from memory: every file at its own path, `/` as
+    /// `index.html`. Media types come from the extension, files whose names carry a bundler hash are cached for a
+    /// year, and everything else (`index.html`, fixed-name scripts, data files) is `no-cache` with an `ETag`.
+    ///
+    /// Read once, here, so the filesystem is never touched while serving and the image can run read-only.
+    ///
+    /// # Errors
+    ///
+    /// [`WebServerError::StaticSite`] if `dist` cannot be read or has no `index.html`.
+    pub fn static_site(self, dist: impl AsRef<Path>) -> Result<Self, WebServerError> {
+        let site: StaticSite = StaticSite::load(dist.as_ref())?;
+        Ok(self.merge(site.routes()))
     }
 
     /// Nests a service under `path`.
