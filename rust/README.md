@@ -282,6 +282,22 @@ Start with `ReportOnly`, read the reports, then switch to `Enforce`. `{{@root.no
 `tokio::spawn`ed render). A header value with control characters has them removed. Styles are not nonced: a site using
 inline `style=` needs `'unsafe-inline'` in `style-src`.
 
+`SecurityHeaders::new().cross_origin_isolation()` (off by default) adds `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp` to every response, which makes the page cross-origin isolated so the browser
+offers `SharedArrayBuffer` (a game's simulation worker, WebAssembly threads). Every cross-origin subresource must then
+opt in with CORS or `Cross-Origin-Resource-Policy`, or it is blocked; a script a proxy injects (Cloudflare's Web
+Analytics beacon) may be one of them.
+
+### Serving a built static site
+
+`WebServer::from_env()?.static_site("dist")?` serves a Vite or esbuild `dist/` and nothing else: no templates, icons or
+analytics, so it needs only the `webserver` feature. The directory is read once at boot (a missing `index.html` fails
+the boot), so the image can run read-only. Media types come from the extension (`.js`, `.css`, `.wasm`, `.json`, images,
+audio, fonts; anything unknown, such as `.bin`, is `application/octet-stream`). Files named by a bundler's hash
+(`assets/index-D2PMriYY.css`, `chunk-AIPD2Z4A.js`) are cached for a year; everything else, fixed-name scripts included,
+is `no-cache` with an `ETag`, so a deploy reaches visitors at once. Pair it with `cross_origin_isolation()` for a
+game that needs `SharedArrayBuffer`.
+
 ### Testing with `into_router`
 
 `into_router(shutdown)` returns exactly the `Router` that `run` serves — pages,

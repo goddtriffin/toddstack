@@ -2,6 +2,18 @@
 
 Earlier releases are described in the git history and the README.
 
+## 0.5.4
+
+- New: `WebServer::static_site(dist)` serves a built static site (a Vite or esbuild `dist/`) from memory: every file at
+  its own path, `/` as `index.html`, an `ETag` with `304`s, media types by extension (`.js`/`.mjs`, `.css`, `.wasm`,
+  `.json`, images, audio, fonts; anything unknown, such as `.bin`, is `application/octet-stream`). Files whose names
+  carry a bundler hash (`assets/index-D2PMriYY.css`, `chunk-AIPD2Z4A.js`) are `public, max-age=31536000, immutable`;
+  everything else (`index.html`, fixed-name scripts, data files) is `no-cache`. A missing `index.html` fails the boot
+  (`WebServerError::StaticSite`). Needs only the `webserver` feature; the new `StaticSite` type is public.
+- New: `SecurityHeaders::cross_origin_isolation()` (off by default) sends `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp` on every response, which `SharedArrayBuffer` and WebAssembly threads
+  need.
+
 ## 0.5.3
 
 - Fix: the `/script` relay's `http_client_*` duration now covers the whole call, including reading the body, not just

@@ -25,6 +25,7 @@ mod security;
 mod server;
 mod shutdown;
 mod state;
+mod static_site;
 pub(crate) mod telemetry;
 
 pub use bootstrap::{bootstrap_with_release, bootstrap_with_release_and};
@@ -40,6 +41,7 @@ pub use security::{
 pub use server::{API_PREFIX, DEFAULT_BODY_LIMIT, DEFAULT_PORT, ENV_HOST, ENV_PORT, WebServer};
 pub use shutdown::{AppShutdown, DEFAULT_DRAIN_TIMEOUT, Shutdown};
 pub use state::WebServerState;
+pub use static_site::{StaticSite, StaticSiteError};
 pub use telemetry::{METRICS_PORT, REQUEST_ID_HEADER};
 
 #[cfg(feature = "pages")]
