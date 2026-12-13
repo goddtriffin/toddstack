@@ -288,20 +288,6 @@ offers `SharedArrayBuffer` (a game's simulation worker, WebAssembly threads). Ev
 opt in with CORS or `Cross-Origin-Resource-Policy`, or it is blocked; a script a proxy injects (Cloudflare's Web
 Analytics beacon) may be one of them.
 
-### Serving a built static site
-
-`WebServer::from_env()?.static_site("dist")?` serves a Vite or esbuild `dist/` and nothing else: no templates, icons or
-analytics, so it needs only the `webserver` feature. The directory is read once at boot (a missing `index.html` fails
-the boot), so the image can run read-only. Media types come from the extension (`.js`, `.css`, `.wasm`, `.json`, images,
-audio, fonts, glTF models; anything unknown, such as `.bin`, is `application/octet-stream`). With a Vite
-`dist/.vite/manifest.json`, the files it lists are cached for a year; without one, a name ending in a dash and exactly
-eight base64url characters with a digit and a letter (`assets/index-D2PMriYY.css`, `chunk-AIPD2Z4A.js`) is. Everything
-else, fixed-name scripts and sounds included, is `no-cache` with an `ETag`, so a deploy reaches visitors at once.
-Dot-directories (`.vite/`) are never served, symlinks are skipped, and a file name that is not URL-safe ASCII fails the
-boot naming the file. There are no `Range` requests, so this is not for `<video>` or `<audio>` streaming (Safari will
-not play it); fetched-whole sound effects are fine. Pair it with `cross_origin_isolation()` for a game that needs
-`SharedArrayBuffer`.
-
 ### Testing with `into_router`
 
 `into_router(shutdown)` returns exactly the `Router` that `run` serves — pages,
