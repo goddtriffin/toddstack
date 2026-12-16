@@ -307,6 +307,43 @@ not blocked either way, never review or suspended accounts. It is a read, so it 
 duplicate subs are sent once. Any sub that never signed in to your project fails the whole call with `Error::NotFound`;
 0 or over 100 distinct subs is a 400 (`Error::Api`). Don't log the subs.
 
+## Project email
+
+Mail your server sends to its players through accounts (a yearly recap, say), as your project. Needs the `emails` scope on
+your client (Todd switches it on) and `Config::client_secret`. **You own the whole email**: a complete HTML document and a
+text part. Accounts adds only a footer (why they get it, plus a link to unsubscribe from that one kind), the one-click
+unsubscribe headers, and sends from `"<Your project> <noreply@toddgriffin.me>"`. There is no bulk unsubscribe: each kind is its
+own choice, and everyone is subscribed until they opt out.
+
+```rust
+use toddstack_accounts_server_sdk::emails::EmailMessage;
+
+// At startup, every time (an idempotent upsert; a new kind needs no accounts release; at most 20 per project).
+accounts.register_email_kind("wrapped", "Yearly Wrapped", Some("Your year in words, once a year")).await?;
+
+let receipt = accounts.send_emails(
+    "wrapped",
+    "wrapped-2026",          // always: at most one email per player and key, however you split batches
+    None,                    // expires_at: default 7 days (at most 30); stops retrying then
+    &[EmailMessage { to: sub, subject: String::from("Your year"), html, text }], // 1 to 100 per call
+).await?;                    // EmailReceipt { results: [{ to, status }], counts }
+
+// Your own settings screen: the player's choice per kind. Subscribe a player again only when they asked for it there.
+let prefs = accounts.player(&sub)?.email_preferences().await?; // [{ kind, label, description, subscribed }]
+accounts.player(&sub)?.set_email_preference("wrapped", false).await?;
+```
+
+- `EmailStatus::Queued` goes to a worker that sends at a steady pace and retries until `expires_at`. `Replayed`: same key and
+  content as before, nothing new is sent. `Conflict`: same key, different content, nothing queued.
+- **`NotSent` folds together** opted out, suspended, never signed in to your project, no verified address, deleted and
+  unknown, so a send can't probe players. The service re-checks all of that again right before delivering.
+- Validation is all or nothing: a bad message (or an unregistered kind, `unknown_kind`) is `Error::Unprocessable` and nothing is
+  queued. Subject 1 to 120 characters on one line; html at most 92,000 bytes (the footer takes the rest of 100 KB; with no
+  `</body>` it is appended); text at most 50,000 bytes; body at most 8 MB; 600 requests an hour per project.
+- A send with a key is retried on an intermittent failure (a repeat is `Replayed`); register and list calls follow the other
+  project calls.
+- Test against a local accounts (`Config::local`): nothing is sent, mail appears at `/__dev/emails`.
+
 ## Devices (push)
 
 Your server registers a player's phone for push, as your project (client credentials). Native apps never call the
@@ -436,6 +473,8 @@ derive from it. `http` is accepted only for `127.0.0.1`, `localhost` and `::1`; 
 **Issuer match:** the issuer must exactly match the local server's `ACCOUNTS_BASE_URL`. If you run accounts on `http://localhost:8790` (needed for passkeys), use `toddgriffin_at("http://localhost:8790", ..)`, not the `127.0.0.1` default.
 
 ## Added
+
+**0.14.0** (accounts-service 0.10.0; additive, nothing breaks): the `emails` module for project email. `Accounts::register_email_kind(key, label, description) -> Registered { kind, created }` (`PUT /email-kinds/{key}`), `Accounts::list_email_kinds()`, `Accounts::send_emails(kind, idempotency_key, expires_at, &[EmailMessage]) -> EmailReceipt` (`POST /emails`; `EmailStatus`: `Queued`, `Replayed`, `NotSent`, `Conflict`), and `Player::email_preferences()` / `Player::set_email_preference(kind, subscribed)`. Metrics routes added for all four. Needs the `emails` scope.
 
 **0.12.0** (accounts-service 0.5.0; breaking only for struct literals of `Device`: add `kind: DeviceKind::Alert`): `Device::kind: DeviceKind` (`Alert`, the default and not sent, or `Widget`, an iOS WidgetKit push token). `Accounts::refresh_widgets(&Recipient, key) -> u64`: a silent widget refresh to the recipient's widget devices only (`POST /widgets/refresh`); no inbox item, no badge change, nothing on Android. Alert sends never reach widget devices.
 

@@ -213,6 +213,19 @@ impl Accounts {
         body: Option<Value>,
         keyed: bool,
     ) -> Result<Value> {
+        self.project_call_status(method, path, body, keyed)
+            .await
+            .map(|(_, value)| value)
+    }
+
+    /// [`Accounts::project_call`], with the success status (a PUT's 201 versus 200).
+    pub(crate) async fn project_call_status(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+        keyed: bool,
+    ) -> Result<(u16, Value)> {
         let secret: &str = self.config().client_secret.as_deref().ok_or_else(|| {
             Error::Config(String::from(
                 "this call needs the client secret: set Config::client_secret",
@@ -246,12 +259,14 @@ impl Accounts {
         }
         // 204 answers (devices) have no body.
         if text.trim().is_empty() {
-            return Ok(Value::Null);
+            return Ok((status.as_u16(), Value::Null));
         }
-        serde_json::from_str(&text).map_err(|e| Error::Api {
-            status: status.as_u16(),
-            message: e.to_string(),
-        })
+        serde_json::from_str(&text)
+            .map(|value| (status.as_u16(), value))
+            .map_err(|e| Error::Api {
+                status: status.as_u16(),
+                message: e.to_string(),
+            })
     }
 
     /// Sends a notification as your project. The service records it and
