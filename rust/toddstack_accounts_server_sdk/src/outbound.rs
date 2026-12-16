@@ -56,6 +56,8 @@ const SCOPED: &[Scoped] = scoped![
     "GET" "/mutes",
     "PUT" "/mutes/{id}",
     "DELETE" "/mutes/{id}",
+    "GET" "/email-preferences",
+    "PUT" "/email-preferences/{id}",
     "PUT" "/time-zone",
     "PUT" "/me/time-zone",
 ];
@@ -70,6 +72,13 @@ const FIXED: &[(&str, &str, &str)] = &[
         "GET /api/v1/profiles/by-username/{name}",
     ),
     ("POST", "/api/v1/reports", "POST /api/v1/reports"),
+    ("POST", "/api/v1/emails", "POST /api/v1/emails"),
+    ("GET", "/api/v1/email-kinds", "GET /api/v1/email-kinds"),
+    (
+        "PUT",
+        "/api/v1/email-kinds/{key}",
+        "PUT /api/v1/email-kinds/{key}",
+    ),
     ("POST", "/api/v1/devices", "POST /api/v1/devices"),
     ("DELETE", "/api/v1/devices", "DELETE /api/v1/devices"),
     (
@@ -306,7 +315,7 @@ mod tests {
 
     #[test]
     fn routes_are_templates_never_ids_tokens_or_queries() {
-        let cases: [(Method, &str, &str); 14] = [
+        let cases: [(Method, &str, &str); 18] = [
             (
                 Method::GET,
                 "/api/v1/players/u_123/friends",
@@ -326,6 +335,22 @@ mod tests {
                 Method::PUT,
                 "/api/v1/players/u_123/mutes/kind-1",
                 "PUT /api/v1/players/{id}/mutes/{id}",
+            ),
+            (Method::POST, "/api/v1/emails", "POST /api/v1/emails"),
+            (
+                Method::PUT,
+                "/api/v1/email-kinds/wrapped",
+                "PUT /api/v1/email-kinds/{key}",
+            ),
+            (
+                Method::GET,
+                "/api/v1/players/u_123/email-preferences",
+                "GET /api/v1/players/{id}/email-preferences",
+            ),
+            (
+                Method::PUT,
+                "/api/v1/players/u_123/email-preferences/wrapped",
+                "PUT /api/v1/players/{id}/email-preferences/{id}",
             ),
             (Method::GET, "/api/v1/friends", "GET /api/v1/friends"),
             (

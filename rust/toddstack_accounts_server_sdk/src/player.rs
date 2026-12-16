@@ -35,6 +35,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::emails::EmailPreference;
 use crate::friends::{
     ALL_KINDS, Blocks, Event, EventResult, Inbox, MAX_RELATIONSHIPS_PER_CALL, Person, ReadAll,
     Relationship, Requests, Sent, is_valid_id,
@@ -641,6 +642,34 @@ impl Player<'_> {
     pub async fn unmute(&self, kind: &str) -> Result<()> {
         self.send(reqwest::Method::DELETE, &Self::mute_path(kind)?, None)
             .await
+    }
+
+    /// The player's choice for every kind of email your project registered ([`crate::emails`]), in key order. Everyone is
+    /// subscribed until they opt out; each kind is its own choice (no bulk switch). Needs the `emails` scope.
+    ///
+    /// # Errors
+    /// As for [`Player::profile`], and `scope` without the `emails` scope.
+    pub async fn email_preferences(&self) -> Result<Vec<EmailPreference>> {
+        field(
+            self.call(reqwest::Method::GET, "/email-preferences", None)
+                .await?,
+            "kinds",
+        )
+    }
+
+    /// Opts the player out of (`false`) or back into (`true`) one kind of your email. Idempotent. Only subscribe a player again
+    /// when they asked for it in your own screen: that is the rule, and the service audits it as your project's action. A
+    /// suspended player can opt out but not back in (`suspended`).
+    ///
+    /// # Errors
+    /// A malformed kind; `unknown_kind` (422) for a kind you didn't register; `scope`; or the request failed.
+    pub async fn set_email_preference(&self, kind: &str, subscribed: bool) -> Result<()> {
+        self.send(
+            reqwest::Method::PUT,
+            &format!("/email-preferences/{}", checked(kind)?),
+            Some(json!({ "subscribed": subscribed })),
+        )
+        .await
     }
 
     /// Tells the service the player's time zone (an IANA name such as

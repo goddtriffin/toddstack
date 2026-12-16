@@ -17,6 +17,7 @@
 //! - `friends_router` (feature `axum`): in-app friend requests as one mountable axum router.
 //! - [`notifications`]: sending notifications to players from your server, and
 //!   the time zone hint behind `send_at_local`.
+//! - [`emails`]: project email (a yearly recap, say) sent to players from your server, one opt-out per kind.
 //! - [`devices`]: registering a player's phone for push from your server.
 //! - [`report`]: reporting someone to Todd's review queue, for people and guests.
 //! - [`logout`]: signing out (revoke, then the end-session URL) in one call.
@@ -48,6 +49,7 @@
 //! ```
 
 pub mod devices;
+pub mod emails;
 mod error;
 pub mod friends;
 #[cfg(feature = "axum")]
