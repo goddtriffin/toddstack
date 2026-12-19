@@ -154,6 +154,9 @@
         dsn: "{{sentry_browser.dsn}}",
         environment: "{{sentry_browser.environment}}",
         tunnel: "{{sentry_browser.tunnel_path}}",
+        {{! Firefox for iOS injects `window.__firefox__` (its reader script); the
+            errors it throws are the browser's, not the site's. }}
+        ignoreErrors: [/__firefox__/],
         {{#if sentry_browser.release_js}}
         release: {{{sentry_browser.release_js}}},
         {{/if}}
