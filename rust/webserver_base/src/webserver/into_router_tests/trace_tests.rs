@@ -303,6 +303,7 @@ async fn a_browser_rate_of_zero_renders_errors_only_init_and_a_no_op_span_helper
         "{body}"
     );
     assert!(body.contains("tunnel: \"/api/v1/fixture-"), "{body}");
+    assert!(body.contains("ignoreErrors: [/__firefox__/],"), "{body}");
     assert!(!body.contains("tracesSampleRate"), "{body}");
     assert!(!body.contains("browserTracingIntegration"), "{body}");
     assert!(!body.contains("startInactiveSpan"), "{body}");
@@ -383,7 +384,7 @@ async fn without_a_browser_release_the_page_is_identical_and_has_no_release_key(
     let start: usize = without.find("Sentry.init({").expect("the init");
     let end: usize = start + without[start..].find("});").expect("the init end");
     let init: Vec<&str> = without[start..end].lines().map(str::trim).collect();
-    assert_eq!(init.len(), 7, "{init:?}");
+    assert_eq!(init.len(), 8, "{init:?}");
     assert_eq!(init[0], "Sentry.init({");
     assert_eq!(
         init[1],
@@ -395,18 +396,19 @@ async fn without_a_browser_release_the_page_is_identical_and_has_no_release_key(
         "{init:?}"
     );
     assert!(init[3].ends_with("\","), "{init:?}");
+    assert_eq!(init[4], "ignoreErrors: [/__firefox__/],");
     assert_eq!(
-        init[4],
+        init[5],
         format!(
             "tracesSampleRate: {},",
             crate::DEFAULT_BROWSER_TRACES_SAMPLE_RATE
         )
     );
     assert_eq!(
-        init[5],
+        init[6],
         "integrations: [Sentry.browserTracingIntegration()],"
     );
-    assert_eq!(init[6], "");
+    assert_eq!(init[7], "");
 
     let with: String = page_with_release("release-present-plain", Some("site@1.2.3")).await;
     let stripped: String = with.replace("        release: \"site@1.2.3\",\n", "");

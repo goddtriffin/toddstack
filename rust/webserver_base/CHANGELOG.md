@@ -2,6 +2,11 @@
 
 Earlier releases are described in the git history and the README.
 
+## 0.7.1
+
+- Fix: the browser Sentry init ignores errors that mention `__firefox__` (`ignoreErrors: [/__firefox__/]`). Firefox for
+  iOS injects `window.__firefox__` (its reader script) and its errors are the browser's, not the site's.
+
 ## 0.7.0
 
 - Breaking: removed `WebServer::static_site`, `StaticSite`, `StaticSiteError` and `WebServerError::StaticSite`, and the media-type table that only they used (one canonical way: templates + bundled scripts); `cross_origin_isolation` stays.
