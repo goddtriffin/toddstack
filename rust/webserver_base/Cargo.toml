@@ -31,7 +31,7 @@ templates = ["dep:handlebars", "dep:jiff"]
 # re-reported, so a blocked third-party origin becomes a same-origin request
 # without changing what the upstream receives. `tokio` refreshes the cached
 # scripts in the background and paces retries.
-analytics = ["dep:axum", "dep:reqwest", "dep:tokio"]
+analytics = ["dep:axum", "dep:reqwest", "dep:tokio", "dep:rustls"]
 
 # sitemap.xml generation.
 sitemap = ["dep:sitemap-rs", "dep:jiff", "dep:jiff_02"]
@@ -42,10 +42,10 @@ sitemap = ["dep:sitemap-rs", "dep:jiff", "dep:jiff_02"]
 feed = ["dep:quick-xml", "dep:jiff", "dep:regex", "dep:md5"]
 
 # Sentry + tracing initialisation, in the one order that works.
-observability = ["dep:sentry", "dep:tracing-subscriber"]
+observability = ["dep:sentry", "dep:tracing-subscriber", "dep:rustls"]
 
 # Outbound Telegram Bot API notifier.
-telegram = ["dep:reqwest", "dep:tokio"]
+telegram = ["dep:reqwest", "dep:tokio", "dep:rustls"]
 
 # The web server itself: builder, shared state, bootstrap, graceful shutdown,
 # and the build-time static-asset pipeline (icon generation, content hashing,
@@ -142,6 +142,10 @@ jiff_02 = { workspace = true, optional = true }
 
 # analytics (proxying), telegram
 reqwest = { workspace = true, optional = true, features = ["multipart"] }
+
+# analytics, telegram, observability (post-quantum-first outbound TLS; see the
+# workspace dependency)
+rustls = { workspace = true, optional = true }
 
 # sitemap
 sitemap-rs = { workspace = true, optional = true }

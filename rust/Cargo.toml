@@ -3,7 +3,7 @@ members = ["webserver_base", "template_web_server", "flyball", "toddstack_accoun
 resolver = "3"
 
 [workspace.package]
-version = "0.7.1"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.100"
 authors = ["Todd Everett Griffin <tgriffin115@gmail.com>"]
@@ -98,6 +98,16 @@ sentry = { version = "0.49.5", default-features = false, features = [
   "tower",
   "reqwest",
   "rustls",
+] }
+
+# outbound TLS: reqwest and sentry pull rustls with default features off, so
+# X25519MLKEM768 is offered last with no key share. `prefer-post-quantum` puts it
+# first; Cargo feature unification spreads that to every rustls in the build.
+# `aws-lc-rs` and no defaults keeps `ring` out of the provider choice.
+rustls = { version = "0.23.46", default-features = false, features = [
+  "aws-lc-rs",
+  "prefer-post-quantum",
+  "std",
 ] }
 
 # crypto

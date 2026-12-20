@@ -2,6 +2,15 @@
 
 Earlier releases are described in the git history and the README.
 
+## 0.8.0
+
+- New: outbound TLS offers hybrid post-quantum key exchange (X25519MLKEM768) first. webserver-base now depends on
+  `rustls` with `aws-lc-rs` and `prefer-post-quantum` (behind `analytics`, `telegram` and `observability`), and Cargo
+  feature unification applies it to every rustls client in your build (reqwest, sentry). Upgrading is enough.
+- If you call `rustls::crypto::ring::default_provider().install_default()` (or build a `ClientConfig` with the ring
+  provider), switch to `rustls::crypto::aws_lc_rs::default_provider()`; the ring provider does not offer the hybrid
+  group first.
+
 ## 0.7.1
 
 - Fix: the browser Sentry init ignores errors that mention `__firefox__` (`ignoreErrors: [/__firefox__/]`). Firefox for
