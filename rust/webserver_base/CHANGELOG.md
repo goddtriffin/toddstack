@@ -2,14 +2,15 @@
 
 Earlier releases are described in the git history and the README.
 
-## 0.8.0
+## 0.7.2
 
-- New: outbound TLS offers hybrid post-quantum key exchange (X25519MLKEM768) first. webserver-base now depends on
-  `rustls` with `aws-lc-rs` and `prefer-post-quantum` (behind `analytics`, `telegram` and `observability`), and Cargo
-  feature unification applies it to every rustls client in your build (reqwest, sentry). Upgrading is enough.
-- If you call `rustls::crypto::ring::default_provider().install_default()` (or build a `ClientConfig` with the ring
-  provider), switch to `rustls::crypto::aws_lc_rs::default_provider()`; the ring provider does not offer the hybrid
-  group first.
+- New: outbound TLS offers hybrid post-quantum key exchange (X25519MLKEM768) first, with a key share. webserver-base now
+  depends on `rustls` >= 0.23.49 with the `aws-lc-rs` provider (behind `analytics`, `telegram` and `observability`);
+  that version floor makes the hybrid group the first one for every rustls 0.23 in your build (reqwest, sentry, AWS SDK).
+  Upgrading is enough.
+- The `ring` provider has no post-quantum key exchange at all (only X25519, SECP256R1, SECP384R1). If you call
+  `rustls::crypto::ring::default_provider().install_default()` (or build a `ClientConfig` with the ring provider),
+  switch to `rustls::crypto::aws_lc_rs::default_provider()`.
 
 ## 0.7.1
 

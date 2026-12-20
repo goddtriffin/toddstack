@@ -3,7 +3,7 @@ members = ["webserver_base", "template_web_server", "flyball", "toddstack_accoun
 resolver = "3"
 
 [workspace.package]
-version = "0.8.0"
+version = "0.7.2"
 edition = "2024"
 rust-version = "1.100"
 authors = ["Todd Everett Griffin <tgriffin115@gmail.com>"]
@@ -100,13 +100,12 @@ sentry = { version = "0.49.5", default-features = false, features = [
   "rustls",
 ] }
 
-# outbound TLS: reqwest and sentry pull rustls with default features off, so
-# X25519MLKEM768 is offered last with no key share. `prefer-post-quantum` puts it
-# first; Cargo feature unification spreads that to every rustls in the build.
-# `aws-lc-rs` and no defaults keeps `ring` out of the provider choice.
-rustls = { version = "0.23.46", default-features = false, features = [
+# outbound TLS: reqwest and sentry pull rustls with default features off. Requiring
+# rustls >= 0.23.49 with the aws-lc-rs provider makes X25519MLKEM768 the first key
+# exchange group, with a key share, for every rustls 0.23 in the build (reqwest,
+# sentry, AWS SDK). No `ring`: it has no post-quantum key exchange.
+rustls = { version = "0.23.49", default-features = false, features = [
   "aws-lc-rs",
-  "prefer-post-quantum",
   "std",
 ] }
 
