@@ -11,7 +11,7 @@ Chrome, `ui web` with layout rules and approved references, `update`, fake and s
 ## Install
 
 ```sh
-cargo install shakedown@0.4.4 --locked          # from crates.io
+cargo install shakedown@0.4.5 --locked          # from crates.io
 cargo install --path rust/shakedown --locked    # from a toddstack checkout
 shakedown doctor                                # what is installed, what is missing, and the fix for each miss
 ```
@@ -48,7 +48,7 @@ Exit codes: 0 pass, 1 a check failed, 2 config or usage error, 3 environment mis
 At the repo root.
 
 ```toml
-shakedown = "0.4.4"        # the tool version this repo expects (exact)
+shakedown = "0.4.5"        # the tool version this repo expects (exact)
 project   = "example"
 
 [check]
@@ -178,6 +178,10 @@ the first sweep makes the baseline, later ones report what changed (`pixels: N c
 `--rebase` makes the current run the baseline. `report.html` lists every shot with a finding or a change.
 `--base http://127.0.0.1:PORT` draws against a server you already run; any other host is refused.
 Exit codes as for `ui`.
+Every run prints progress on stderr (`shakedown: 120/936 shots, 0 failed`). Each Chrome must draw two animation frames
+right after it starts, or the run stops with `Chrome draws no frames`: on macOS a Chrome started while the display is
+off never draws, so wake the display and run again. A run whose first shots (one round of workers) all time out stops
+early with the same advice instead of waiting out every shot.
 
 `--pack` writes `target/shakedown/review/`: `manifest.json` (routes, devices, themes, findings, pixel changes) and one
 contact sheet per route per theme, `<route>-<theme>.png`: every device tiled at one scale with its name burned in, at

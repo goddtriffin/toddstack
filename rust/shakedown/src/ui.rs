@@ -207,7 +207,7 @@ async fn one_run(
             std::env::temp_dir().join(format!("shakedown-chrome-{}-{n}-{i}", std::process::id()));
         chromes.launch(chrome, &profile).await?;
     }
-    let shots = capture::shoot_all(chromes.browsers(), env.clone(), jobs.to_vec(), sink).await;
+    let shots = capture::shoot_all(chromes.browsers(), env.clone(), jobs.to_vec(), sink).await?;
     for browser in chromes.take_browsers() {
         if let Ok(mut b) = Arc::try_unwrap(browser) {
             // Nothing in the profile is worth a graceful exit (it is thrown away): a clean close takes seconds.
