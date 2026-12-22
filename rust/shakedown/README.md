@@ -183,7 +183,8 @@ counted). Each Chrome must draw two animation frames right after it starts, or t
 frames`: on macOS a Chrome started while the display is off never draws, so wake the display and run again. If the first
 shots to finish (one round of workers) all time out, every Chrome is checked again: one that draws nothing stops the run
 with the same advice, and if all draw (one page that never answers, say) the run carries on to the full report.
-`SHAKEDOWN_SHOT_TIMEOUT=N` sets the seconds a shot may take (default 60).
+`SHAKEDOWN_SHOT_TIMEOUT=N` sets the limit in whole seconds for each step of a shot (sign-in, opening the page, drawing it;
+a retry starts afresh), so one shot can take longer than N. Default 60, also used for 0 or an invalid value.
 
 `--pack` writes `target/shakedown/review/`: `manifest.json` (routes, devices, themes, findings, pixel changes) and one
 contact sheet per route per theme, `<route>-<theme>.png`: every device tiled at one scale with its name burned in, at
