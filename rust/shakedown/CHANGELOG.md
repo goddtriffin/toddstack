@@ -20,7 +20,8 @@
   early stop is off for the rest of the run and the full report follows. Shots in flight or finished are kept and
   none run twice. One drawn shot, or one failure that is not a timeout, also turns the early stop off. A shorter
   run behaves as before.
-- `SHAKEDOWN_SHOT_TIMEOUT=N` sets the seconds a shot may take (default 60).
+- `SHAKEDOWN_SHOT_TIMEOUT=N` sets the limit in whole seconds for each step of a shot (sign-in, opening the page, drawing it;
+  a retry starts afresh), so one shot can take longer than N. Default 60, also used for 0 or an invalid value.
 - Progress on stderr, about twenty lines a run: `shakedown: 120/936 shots, 0 not drawn` (pages that draw but break a
   rule are not counted). Stdout and JSON are unchanged.
 
