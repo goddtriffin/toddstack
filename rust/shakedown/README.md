@@ -178,10 +178,12 @@ the first sweep makes the baseline, later ones report what changed (`pixels: N c
 `--rebase` makes the current run the baseline. `report.html` lists every shot with a finding or a change.
 `--base http://127.0.0.1:PORT` draws against a server you already run; any other host is refused.
 Exit codes as for `ui`.
-Every run prints progress on stderr (`shakedown: 120/936 shots, 0 failed`). Each Chrome must draw two animation frames
-right after it starts, or the run stops with `Chrome draws no frames`: on macOS a Chrome started while the display is
-off never draws, so wake the display and run again. A run whose first shots (one round of workers) all time out stops
-early with the same advice instead of waiting out every shot.
+Every run prints progress on stderr (`shakedown: 120/936 shots, 0 not drawn`; pages that draw but break a rule are not
+counted). Each Chrome must draw two animation frames right after it starts, or the run stops with `Chrome draws no
+frames`: on macOS a Chrome started while the display is off never draws, so wake the display and run again. If the first
+shots to finish (one round of workers) all time out, every Chrome is checked again: one that draws nothing stops the run
+with the same advice, and if all draw (one page that never answers, say) the run carries on to the full report.
+`SHAKEDOWN_SHOT_TIMEOUT=N` sets the seconds a shot may take (default 60).
 
 `--pack` writes `target/shakedown/review/`: `manifest.json` (routes, devices, themes, findings, pixel changes) and one
 contact sheet per route per theme, `<route>-<theme>.png`: every device tiled at one scale with its name burned in, at

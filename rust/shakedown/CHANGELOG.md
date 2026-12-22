@@ -2,20 +2,27 @@
 
 ## 0.4.5
 
-- Chrome is launched with `--disable-field-trial-config`. On macOS the pinned Chrome for Testing 149 that starts while
-  the display is off never draws a frame, and stays that way after the display wakes; every shot then failed with
-  `evaluate: Request timed out` (one sweep ran 65 minutes and failed every shot). With the flag it draws. **Projects
-  with pixel references should re-check them**: the flag turns off Chrome's server-side experiment configuration, so
-  rendering can differ in principle. On the crate's own kind of fixture (text, gradients, shadows, SVG, canvas, three
-  devices, light and dark) the pictures are byte-identical with and without it.
-- A frame check after every launch: a blank page of its own context must draw two animation frames within 20 s,
-  or the run stops with `Chrome draws no frames` and says to wake the display. (20 s, not 5: a healthy Chrome needs
-  tens of milliseconds, a machine at very high load can stall a fresh process for seconds, and a false alarm aborts
-  the run, while the broken case never recovers, so a longer wait costs nothing there.)
-- A run stops early, with an error, when the first shots to finish (as many as the parallel workers, at least 8) all
-  failed by timing out. One drawn shot, or one failure that is not a timeout, turns the early stop off for that run.
-  A shorter run behaves as before.
-- Progress on stderr, about twenty lines a run: `shakedown: 120/936 shots, 0 failed`. Stdout and JSON are unchanged.
+- Chrome is launched with `--disable-field-trial-config`, which turns off the field-trial testing config built into the
+  Chrome binary. On macOS the pinned Chrome for Testing 149 that starts while the display is off never draws a frame,
+  and stays that way after the display wakes; every shot then failed with `evaluate: Request timed out` (one sweep ran
+  65 minutes and failed every shot). A user's test reported that Chrome draws with the flag; that is a report, not
+  something proven here. **Projects with pixel references should re-check them**: rendering can differ in principle.
+  On the crate's own kind of fixture (text, gradients, shadows, SVG, canvas, three devices, light and dark) the
+  pictures are byte-identical with and without it.
+- A frame check after every launch: a blank page of its own context must be created and draw two animation frames
+  within 20 s together, or the run stops with `Chrome draws no frames` and says to wake the display. A Chrome command
+  that times out in the check counts the same. (20 s, not 5: a healthy Chrome needs tens of milliseconds, a machine at
+  very high load can stall a fresh process for seconds, and a false alarm aborts the run, while the broken case never
+  recovers, so a longer wait costs nothing there.)
+- When the first shots to finish (as many as the parallel workers, at least 8, and fewer than the whole run) all
+  timed out, the frame check runs again on the run's browsers. If one draws no frames the run stops with the same
+  error and advice; if all draw, the timeouts were the pages' (say, one page that never answers, listed first), the
+  early stop is off for the rest of the run and the full report follows. Shots in flight or finished are kept and
+  none run twice. One drawn shot, or one failure that is not a timeout, also turns the early stop off. A shorter
+  run behaves as before.
+- `SHAKEDOWN_SHOT_TIMEOUT=N` sets the seconds a shot may take (default 60).
+- Progress on stderr, about twenty lines a run: `shakedown: 120/936 shots, 0 not drawn` (pages that draw but break a
+  rule are not counted). Stdout and JSON are unchanged.
 
 ## 0.4.4
 

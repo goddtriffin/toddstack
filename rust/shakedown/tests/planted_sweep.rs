@@ -37,9 +37,35 @@ impl Site {
         std::fs::write(self.dir.join("site").join(name), format!("{HEAD}{body}")).unwrap();
     }
 
+    /// A site whose first route never answers (a hanging page, not a Chrome that cannot draw), listed ahead of
+    /// two that do: eight devices-by-themes shots of it come first.
+    fn with_a_hanging_first_route(tag: &str) -> Self {
+        let site = Self::new(tag);
+        std::fs::write(
+            site.dir.join("server.py"),
+            "import sys, time\nfrom http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer\n\nclass H(SimpleHTTPRequestHandler):\n    def do_GET(self):\n        if self.path == '/slow.html':\n            time.sleep(3600)\n        super().do_GET()\n\n    def log_message(self, *a):\n        pass\n\nThreadingHTTPServer.daemon_threads = True\nThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), lambda *a: H(*a, directory='site')).serve_forever()\n",
+        )
+        .unwrap();
+        site.page("slow.html", "<h1>never served</h1>");
+        std::fs::write(
+            site.dir.join("shakedown.toml"),
+            format!(
+                "shakedown = \"{}\"\nproject = \"planted\"\n[server]\nstart = \"python3 server.py {{port}}\"\nready = \"/ok.html\"\n[devices]\nsweep = [\"phone\", \"desktop\", \"tablet\", \"laptop\"]\nthemes = [\"light\", \"dark\"]\n[sweep]\nroutes = [\"/slow.html\", \"/ok.html\", \"/wide.html\"]\n",
+                env!("CARGO_PKG_VERSION")
+            ),
+        )
+        .unwrap();
+        site
+    }
+
     fn run(&self, args: &[&str]) -> Output {
+        self.run_with(args, &[])
+    }
+
+    fn run_with(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_shakedown"))
             .args(args)
+            .envs(env.iter().copied())
             .current_dir(&self.dir)
             .output()
             .unwrap()
@@ -164,4 +190,34 @@ fn only_local_bases_and_known_routes_are_accepted() {
     let o = site.run(&["sweep", "--routes", "nope"]);
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     assert!(text(&o).contains("unknown route"), "{}", text(&o));
+}
+
+/// The first eight shots to finish all time out because one page never answers, not because Chrome cannot draw:
+/// the frame check passes, the run carries on and the report covers the pages after it.
+#[test]
+fn a_hanging_page_listed_first_does_not_stop_the_run() {
+    let site = Site::with_a_hanging_first_route("hang");
+    let o = site.run_with(
+        &["sweep"],
+        &[
+            ("SHAKEDOWN_PARALLEL", "8"),
+            ("SHAKEDOWN_BROWSERS", "2"),
+            ("SHAKEDOWN_SHOT_TIMEOUT", "5"),
+        ],
+    );
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(!t.contains("draws no frames"), "{t}");
+    assert!(t.contains("slow-html@phone-light: page-failed"), "{t}");
+    assert!(
+        t.contains("wide-html@phone-light: ") && t.contains("sideways-scroll"),
+        "{t}"
+    );
+    assert!(!t.contains("ok-html@"), "{t}");
+    assert!(t.contains("FAIL sweep 16 of 24 shots"), "{t}");
+    assert!(
+        site.dir
+            .join("target/shakedown/sweep/report.html")
+            .is_file()
+    );
 }
