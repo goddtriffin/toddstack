@@ -53,8 +53,21 @@ const API_DELAY: Duration = Duration::from_millis(150);
 const PAGES_PER_BROWSER: usize = 2;
 /// Pages drawn at once when `SHAKEDOWN_PARALLEL` is not set: one per core, at most this many.
 const PARALLEL_MAX: usize = 16;
-/// A shot that takes longer than this is a failure.
+/// A shot that takes longer than this is a failure, unless `SHAKEDOWN_SHOT_TIMEOUT` (whole seconds) says otherwise.
 const SHOT_TIMEOUT: Duration = Duration::from_secs(60);
+
+fn shot_timeout() -> Duration {
+    std::env::var("SHAKEDOWN_SHOT_TIMEOUT")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+        .map_or(SHOT_TIMEOUT, Duration::from_secs)
+}
+
+/// Whether a failure message is a timeout: a shot over its limit, or a Chrome command that got no answer.
+fn is_timeout(message: &str) -> bool {
+    message.starts_with("took longer") || message.contains("Request timed out")
+}
 /// Stops animation, transitions and the caret: references must not depend on when the capture happened.
 const FREEZE: &str = "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}";
 /// The seed of the page's random numbers.
@@ -241,8 +254,9 @@ const FRAME_PROBE_SCRIPT: &str =
 const FRAME_PROBE_LIMIT: Duration = Duration::from_secs(20);
 
 /// Requires `script` (a promise) to settle within `limit` on a blank page of a context of its own (a page in a shared
-/// window is hidden and never draws). The context has the same dead proxy as every shot and the page loads nothing,
-/// so nothing can leave the machine; both are disposed before returning.
+/// window is hidden and never draws). Creating the page and running the script share the one limit; a Chrome command
+/// that times out on its own counts the same. The context has the same dead proxy as every shot and the page loads
+/// nothing, so nothing can leave the machine; the context (and with it the page) is disposed before returning.
 async fn require_frames(browser: &Browser, script: &str, limit: Duration) -> Result<(), Error> {
     let no_frames = |why: &str| {
         Error::Environment(format!(
@@ -250,24 +264,31 @@ async fn require_frames(browser: &Browser, script: &str, limit: Duration) -> Res
              wake the display and run again"
         ))
     };
-    let ctx = new_context(browser)
-        .await
-        .map_err(|e| Error::Environment(format!("frame check: {e}")))?;
+    let ctx = new_context(browser).await.map_err(|e| {
+        if is_timeout(&e) {
+            no_frames(&e)
+        } else {
+            Error::Environment(format!("frame check: {e}"))
+        }
+    })?;
     let probe = async {
         let target = CreateTargetParams::builder()
             .url("about:blank")
             .browser_context_id(ctx.clone())
             .build()
             .map_err(Error::Environment)?;
-        let page = browser
-            .new_page(target)
-            .await
-            .map_err(|e| Error::Environment(format!("frame check page: {e}")))?;
-        let seen = tokio::time::timeout(limit, eval(&page, script)).await;
-        let _ = tokio::time::timeout(Duration::from_secs(5), page.close()).await;
+        let seen = tokio::time::timeout(limit, async {
+            let page = browser
+                .new_page(target)
+                .await
+                .map_err(|e| (true, format!("frame check page: {e}")))?;
+            eval(&page, script).await.map_err(|e| (false, e))
+        })
+        .await;
         match seen {
             Ok(Ok(_)) => Ok(()),
-            Ok(Err(e)) => Err(no_frames(&e)),
+            Ok(Err((is_page, e))) if is_page && !is_timeout(&e) => Err(Error::Environment(e)),
+            Ok(Err((_, e))) => Err(no_frames(&e)),
             Err(_) => Err(no_frames(&format!(
                 "no animation frame in {}s",
                 limit.as_secs()
@@ -329,8 +350,8 @@ pub async fn launch(
             "disable-gpu-rasterization".to_string(),
             "disable-skia-runtime-opts".to_string(),
             // Chrome for Testing 149 on macOS never draws a frame when the display is off at launch (and stays
-            // that way after it wakes); without the field-trial config it draws. Also removes server-side
-            // experiment variation from the pixels.
+            // that way after it wakes). A user's test reported that it draws with this flag; that is not proven
+            // here. The flag turns off the field-trial testing config compiled into the binary.
             "disable-field-trial-config".to_string(),
             // Sandboxed frames stay in their parent's process: Chrome would otherwise move a sandboxed srcdoc
             // frame to its own process after its first document started, past any script the page session adds.
@@ -398,17 +419,16 @@ impl Ending {
             .map(|f| f.message.as_str())
         {
             None => Self::Drawn,
-            Some(d) if d.starts_with("took longer") || d.contains("Request timed out") => {
-                Self::TimedOut
-            }
+            Some(d) if is_timeout(d) => Self::TimedOut,
             Some(_) => Self::Failed,
         }
     }
 }
 
-/// Decides when a run is hopeless: the first `limit` shots to finish all timed out. One drawn shot or any other
-/// failure turns the early stop off for the rest of the run (a timeout among real findings is a slow page, not a
-/// Chrome that cannot draw).
+/// Decides when a run looks hopeless: the first `limit` shots to finish all timed out. That is only a suspicion (one
+/// page that never answers, listed first, can supply them all), so the caller checks that Chrome draws before it
+/// stops. One drawn shot or any other failure turns the early stop off for the rest of the run (a timeout among
+/// real findings is a slow page, not a Chrome that cannot draw).
 #[derive(Debug)]
 struct EarlyStop {
     limit: usize,
@@ -437,6 +457,11 @@ impl EarlyStop {
         self.finished += 1;
         self.finished >= self.limit
     }
+
+    /// The suspicion was checked and Chrome draws: no more stops for this run.
+    const fn clear(&mut self) {
+        self.off = true;
+    }
 }
 
 /// Whether to print a progress line after `done` of `total` shots: about twenty lines per run, at least ten shots
@@ -446,18 +471,45 @@ const fn progress_due(done: usize, total: usize) -> bool {
     done == total || done.is_multiple_of(step)
 }
 
-/// Draws every job. Stops early with `Error::Environment` when the first shots all time out (see `EarlyStop`).
+/// Draws every job. When the first shots to finish (as many as the pages drawn at once, at least 8) all timed out,
+/// every browser is asked to draw two frames (`require_frames`): if one cannot, the run stops; if all can, the
+/// timeouts were the pages' and the run carries on to the full report.
 ///
 /// # Errors
 ///
-/// The first `max(8, SHAKEDOWN_PARALLEL or the core count)` shots to finish all timed out: Chrome is not drawing.
-#[expect(clippy::too_many_lines, reason = "one fan-out, read top to bottom")]
+/// `Error::Environment` when a browser draws no frames after those first shots all timed out.
 pub async fn shoot_all(
     browsers: Vec<Arc<Browser>>,
     env: Arc<Env>,
     jobs: Vec<Job>,
     sink: Option<Sink>,
 ) -> Result<Vec<Shot>, Error> {
+    let checked: Vec<Arc<Browser>> = browsers.clone();
+    shoot_all_checked(browsers, env, jobs, sink, move || async move {
+        let checks = checked
+            .iter()
+            .map(|b| require_frames(b, FRAME_PROBE_SCRIPT, FRAME_PROBE_LIMIT));
+        futures::future::join_all(checks)
+            .await
+            .into_iter()
+            .collect::<Result<(), Error>>()
+    })
+    .await
+}
+
+/// `shoot_all` with the frame check as a parameter.
+#[expect(clippy::too_many_lines, reason = "one fan-out, read top to bottom")]
+async fn shoot_all_checked<F, Fut>(
+    browsers: Vec<Arc<Browser>>,
+    env: Arc<Env>,
+    jobs: Vec<Job>,
+    sink: Option<Sink>,
+    frame_check: F,
+) -> Result<Vec<Shot>, Error>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<(), Error>>,
+{
     let mut jobs = jobs;
     if let Some(seed) = std::env::var("SHAKEDOWN_SHUFFLE")
         .ok()
@@ -564,10 +616,7 @@ pub async fn shoot_all(
                 // A failure that is not a timeout may mean the player's cookies are bad (a sign-in that never
                 // took): the retry signs in again, unless another shot already did (`ptr_eq`). A Chrome command
                 // timeout says nothing about the cookies either.
-                if !own_signin
-                    && !last.starts_with("took longer")
-                    && !last.contains("Request timed out")
-                {
+                if !own_signin && !is_timeout(&last) {
                     pool.reset(&job.plan.player, &cookies);
                 }
                 first_failure.get_or_insert_with(|| last.clone());
@@ -591,27 +640,49 @@ pub async fn shoot_all(
             shot
         });
     }
-    let mut stop = EarlyStop::new(parallel.max(8));
-    let (mut shots, mut failed): (Vec<Shot>, usize) = (Vec::new(), 0);
+    collect(tasks, parallel.max(8), total, frame_check).await
+}
+
+/// Gathers the finished shots as they come, with progress on stderr. When the first `limit` all timed out (and shots
+/// are still to come) it runs `frame_check`: an error stops the run, with every shot still running shut down and
+/// awaited; success leaves the shots running (none lost, none run twice) and the early stop off.
+async fn collect<F, Fut>(
+    mut tasks: tokio::task::JoinSet<Shot>,
+    limit: usize,
+    total: usize,
+    frame_check: F,
+) -> Result<Vec<Shot>, Error>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<(), Error>>,
+{
+    let mut frame_check: Option<F> = Some(frame_check);
+    let mut stop = EarlyStop::new(limit);
+    let (mut shots, mut not_drawn): (Vec<Shot>, usize) = (Vec::new(), 0);
     while let Some(done) = tasks.join_next().await {
         let Ok(shot) = done else { continue };
         let ending: Ending = Ending::of(&shot);
         if ending != Ending::Drawn {
-            failed += 1;
+            not_drawn += 1;
         }
         shots.push(shot);
-        if stop.record(ending) {
-            // Dropping the set aborts every shot still running or waiting.
-            drop(tasks);
-            return Err(Error::Environment(format!(
-                "the first {} shots all timed out; Chrome draws no frames (is the display off? on macOS a Chrome \
-                 started with the display off never draws): wake the display and run again",
-                stop.limit
-            )));
+        // A run of exactly `limit` shots that all time out has nothing left to save: it reports as usual.
+        if stop.record(ending) && shots.len() < total {
+            stop.clear();
+            if let Some(check) = frame_check.take()
+                && let Err(why) = check().await
+            {
+                // Awaited, so no shot (and no Chrome it holds) outlives the caller's cleanup.
+                tasks.shutdown().await;
+                return Err(why);
+            }
         }
         // stderr only: stdout and JSON belong to the consumers.
         if progress_due(shots.len(), total) {
-            eprintln!("shakedown: {}/{total} shots, {failed} failed", shots.len());
+            eprintln!(
+                "shakedown: {}/{total} shots, {not_drawn} not drawn",
+                shots.len()
+            );
         }
     }
     shots.sort_by(|a, b| a.id.cmp(&b.id));
@@ -699,9 +770,9 @@ async fn fresh_cookies(
     };
     let path = template.replace("{player}", player);
     let ctx = new_context(browser).await?;
-    let got = tokio::time::timeout(SHOT_TIMEOUT, sign_in(browser, guard, env, &ctx, &path))
+    let got = tokio::time::timeout(shot_timeout(), sign_in(browser, guard, env, &ctx, &path))
         .await
-        .unwrap_or_else(|_| Err(format!("took longer than {}s", SHOT_TIMEOUT.as_secs())));
+        .unwrap_or_else(|_| Err(format!("took longer than {}s", shot_timeout().as_secs())));
     let _ = browser.dispose_browser_context(ctx).await;
     non_empty(got, player).map(Arc::new)
 }
@@ -788,7 +859,7 @@ async fn shoot(
             eprintln!("trace {} {what} {}ms", job.id(), t0.elapsed().as_millis());
         }
     };
-    let slow = || format!("took longer than {}s", SHOT_TIMEOUT.as_secs());
+    let slow = || format!("took longer than {}s", shot_timeout().as_secs());
     // A context of its own for every shot, disposed on every way out (that also closes a page a timed-out
     // `new_page` left behind).
     let ctx = new_context(browser).await?;
@@ -827,7 +898,7 @@ async fn shoot_in(
         .new_window(true)
         .build()
         .map_err(|e| e.clone())?;
-    let page = tokio::time::timeout(SHOT_TIMEOUT, browser.new_page(target))
+    let page = tokio::time::timeout(shot_timeout(), browser.new_page(target))
         .await
         .map_err(|_| slow())?
         .map_err(err("new page"))?;
@@ -838,7 +909,7 @@ async fn shoot_in(
     );
     // The page handle lives out here, so every way out of the setup or the drawing closes the tab and forgets it.
     let outcome = async {
-        tokio::time::timeout(SHOT_TIMEOUT, async {
+        tokio::time::timeout(shot_timeout(), async {
             // Every tab is told it is in front.
             page.execute(SetFocusEmulationEnabledParams::new(true))
                 .await
@@ -850,7 +921,7 @@ async fn shoot_in(
         .await
         .unwrap_or_else(|_| Err(slow()))?;
         lap("page ready");
-        let drawn = tokio::time::timeout(SHOT_TIMEOUT, draw(&page, env, job, &collected))
+        let drawn = tokio::time::timeout(shot_timeout(), draw(&page, env, job, &collected))
             .await
             .unwrap_or_else(|_| Err(slow()));
         lap("drawn");
@@ -1871,6 +1942,70 @@ mod stop_tests {
         for _ in 0..13 {
             assert!(!stop.record(Ending::TimedOut));
         }
+    }
+
+    /// Shots that finish at once (as `timed_out` or drawn), then slower ones that are still running when the check
+    /// comes.
+    fn set(timed_out: usize, later: usize) -> tokio::task::JoinSet<Shot> {
+        let mut tasks: tokio::task::JoinSet<Shot> = tokio::task::JoinSet::new();
+        for n in 0..timed_out {
+            tasks.spawn(async move {
+                let mut s = failed("took longer than 60s");
+                s.id = format!("a{n:02}");
+                s
+            });
+        }
+        for n in 0..later {
+            tasks.spawn(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let mut s = shot(Vec::new());
+                s.id = format!("b{n:02}");
+                s
+            });
+        }
+        tasks
+    }
+
+    #[tokio::test]
+    async fn a_failed_frame_check_stops_the_run_with_its_message() {
+        let out = collect(set(4, 6), 4, 10, || async {
+            Err(Error::Environment("Chrome draws no frames".into()))
+        })
+        .await;
+        match out {
+            Err(Error::Environment(m)) => assert_eq!("Chrome draws no frames", m),
+            other => panic!("expected the check's error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_passing_frame_check_keeps_every_shot_and_runs_none_twice() {
+        let checks: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
+        let seen: Arc<std::sync::atomic::AtomicUsize> = checks.clone();
+        let out: Vec<Shot> = collect(set(4, 6), 4, 10, move || async move {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let ids: Vec<&str> = out.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            vec![
+                "a00", "a01", "a02", "a03", "b00", "b01", "b02", "b03", "b04", "b05"
+            ],
+            ids
+        );
+        assert_eq!(1, checks.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_run_of_exactly_the_limit_that_all_timed_out_is_reported_not_stopped() {
+        let out: Vec<Shot> = collect(set(4, 0), 4, 4, || async {
+            Err(Error::Environment("must not run".into()))
+        })
+        .await
+        .unwrap();
+        assert_eq!(4, out.len());
     }
 
     #[test]
