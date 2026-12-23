@@ -1,7 +1,7 @@
 # directories
 .idea/
 .vscode/
-target/
+target
 bin/
 docs/
 # ...except the repo's own design records (generated docs land in typescript/docs/)
