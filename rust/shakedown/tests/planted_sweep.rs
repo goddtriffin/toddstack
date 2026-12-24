@@ -192,6 +192,12 @@ fn only_local_bases_and_known_routes_are_accepted() {
     assert!(text(&o).contains("unknown route"), "{}", text(&o));
 }
 
+/// Seconds a step of a shot may take here. It only has to be far below the hanging page's hour. It is long enough that a
+/// healthy page on a busy machine (eight shots at once, load far above the core count: a draw measured at 5s) is not
+/// timed out twice, which is the only way a healthy page fails; the 8 hanging shots time out together, so it costs
+/// two limits, not sixteen.
+const SHOT_TIMEOUT: &str = "20";
+
 /// The first eight shots to finish all time out because one page never answers, not because Chrome cannot draw:
 /// the frame check passes, the run carries on and the report covers the pages after it.
 #[test]
@@ -202,7 +208,7 @@ fn a_hanging_page_listed_first_does_not_stop_the_run() {
         &[
             ("SHAKEDOWN_PARALLEL", "8"),
             ("SHAKEDOWN_BROWSERS", "2"),
-            ("SHAKEDOWN_SHOT_TIMEOUT", "5"),
+            ("SHAKEDOWN_SHOT_TIMEOUT", SHOT_TIMEOUT),
         ],
     );
     let t = text(&o);
@@ -213,7 +219,12 @@ fn a_hanging_page_listed_first_does_not_stop_the_run() {
         t.contains("wide-html@phone-light: ") && t.contains("sideways-scroll"),
         "{t}"
     );
-    assert!(!t.contains("ok-html@"), "{t}");
+    // A healthy page is never a failure. If a busy machine made its first try slow, the retry drew it and the run only
+    // warns ("flaky: ok-html@..."): a retry never hides a flake, so that line is allowed, a failure line is not.
+    assert!(
+        !t.lines().any(|l| l.trim_start().starts_with("ok-html@")),
+        "{t}"
+    );
     assert!(t.contains("FAIL sweep 16 of 24 shots"), "{t}");
     assert!(
         site.dir
