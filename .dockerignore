@@ -1,2 +1,0 @@
-# Cargo build output. Under mbx `target` is a symlink, which a trailing slash would not match.
-**/target
