@@ -236,10 +236,7 @@ async fn actor<'a, A: FriendsAuth>(
             Failure::AccountRequired.respond("Sign in to use friends."),
         ));
     };
-    if write
-        && credential == Credential::Cookie
-        && !same_origin(shared.auth.as_ref(), headers)
-    {
+    if write && credential == Credential::Cookie && !same_origin(shared.auth.as_ref(), headers) {
         return Err(Box::new(
             Failure::CrossSite.respond("That request came from another site."),
         ));
