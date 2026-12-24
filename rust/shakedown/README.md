@@ -11,7 +11,7 @@ Chrome, `ui web` with layout rules and approved references, `update`, fake and s
 ## Install
 
 ```sh
-cargo install shakedown@0.4.5 --locked          # from crates.io
+cargo install shakedown@0.4.6 --locked          # from crates.io
 cargo install --path rust/shakedown --locked    # from a toddstack checkout
 shakedown doctor                                # what is installed, what is missing, and the fix for each miss
 ```
@@ -48,7 +48,7 @@ Exit codes: 0 pass, 1 a check failed, 2 config or usage error, 3 environment mis
 At the repo root.
 
 ```toml
-shakedown = "0.4.5"        # the tool version this repo expects (exact)
+shakedown = "0.4.6"        # the tool version this repo expects (exact)
 project   = "example"
 
 [check]

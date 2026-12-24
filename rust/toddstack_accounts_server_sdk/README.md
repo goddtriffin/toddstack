@@ -474,6 +474,8 @@ derive from it. `http` is accepted only for `127.0.0.1`, `localhost` and `::1`; 
 
 ## Added
 
+**0.14.1**: formatting only, nothing changes for users of the crate.
+
 **0.14.0** (accounts-service 0.10.0; additive, nothing breaks): the `emails` module for project email. `Accounts::register_email_kind(key, label, description) -> Registered { kind, created }` (`PUT /email-kinds/{key}`), `Accounts::list_email_kinds()`, `Accounts::send_emails(kind, idempotency_key, expires_at, &[EmailMessage]) -> EmailReceipt` (`POST /emails`; `EmailStatus`: `Queued`, `Replayed`, `NotSent`, `Conflict`), and `Player::email_preferences()` / `Player::set_email_preference(kind, subscribed)`. Metrics routes added for all four. Needs the `emails` scope.
 
 **0.12.0** (accounts-service 0.5.0; breaking only for struct literals of `Device`: add `kind: DeviceKind::Alert`): `Device::kind: DeviceKind` (`Alert`, the default and not sent, or `Widget`, an iOS WidgetKit push token). `Accounts::refresh_widgets(&Recipient, key) -> u64`: a silent widget refresh to the recipient's widget devices only (`POST /widgets/refresh`); no inbox item, no badge change, nothing on Android. Alert sends never reach widget devices.
