@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+
+- Tests only: the hanging-page sweep test no longer fails on a busy machine. Nothing changes for users of the crate.
+
 ## 0.4.5
 
 - Chrome is launched with `--disable-field-trial-config`, which turns off the field-trial testing config built into the
