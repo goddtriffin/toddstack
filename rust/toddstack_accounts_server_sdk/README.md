@@ -95,7 +95,7 @@ use toddstack_accounts_server_sdk::webhook::{self, EventKind};
 let event = webhook::verify(webhook_secret, signature_header, &raw_body, now_unix)?;
 match event.kind {
     EventKind::UserDeleted => { /* delete or anonymize event.sub()'s rows */ }
-    EventKind::UserUpdated => { /* refresh cached username / picture */ }
+    EventKind::UserUpdated => { /* refresh cached username / picture; event.admin() if you hold `admin_flag` */ }
     EventKind::UserSignedOut | EventKind::UserSuspended | EventKind::GrantRevoked => { /* end event.sub()'s sessions */ }
     EventKind::SessionSignedOut => { /* drop every local session of event.sub() with sid == event.sid() */ }
     EventKind::FriendshipCreated => { /* event.sub() and event.friend_sub() are now friends;
@@ -134,7 +134,7 @@ player by `sub`. It never sends a player's access or refresh token, so keep none
 use toddstack_accounts_server_sdk::friends::Event;
 
 let player = accounts.player(&sub)?;
-let profile = player.profile().await?;      // claims for the granted scopes, plus `visibility` and `suspended`
+let profile = player.profile().await?;      // claims for the granted scopes, plus `visibility`, `suspended` and `admin`
 let friends = player.friends().await?;      // only friends who also use your project
 player.request_by_username("alex").await?;  // or request(sub), request_by_code(code)
 player.post_event(&Event {
@@ -149,6 +149,15 @@ Also `relationships(&[..])`, `relationship(sub)`, `requests()`, `accept`, `decli
 `unblock`, `blocks()`, `inbox(limit)`, `inbox_page(limit, before)`, `read_all(before)`, `mark_read(id)`, `mutes()`, `mute(kind)`, `unmute(kind)` (`ALL_KINDS` is every kind)
 and `set_time_zone(tz)`. `accounts.report_as_player(&PlayerReport { reporter_sub, .. })` is the report with its
 `reporter_sub`.
+
+**Admin flag.** With the `admin_flag` permission on your project (granted by Todd with `admin client update`; confidential
+clients only; no player has to agree to it), `profile.admin` is `true` for an admin who isn't suspended, and
+`Event::admin()` on a `user.updated` is `Some(true)` or `Some(false)`: `None` means "not included" (your project lacks
+the permission, or the event is not a `user.updated`), which is not the same as `Some(false)`. Without the permission `profile.admin`
+is `false`, so treat a missing value as not an admin. A suspended admin is `false`; after `user.suspended` and
+`user.reactivated` you get a `user.updated` with the effective value, so a cached `admin` ends right. Use it on your
+server only: never send it to a client, never show who is an admin to other players, and never use it as the only
+check for real admin powers. There is no way to list admins.
 
 Any account holder's public profile, for showing, blocking and reporting people who never used your project:
 `accounts.profile_by_sub(sub, viewer)` and `accounts.profile_by_username(name, viewer)` return `PublicProfile { sub,
@@ -213,7 +222,7 @@ router acts for that player over the Server API (`accounts.player(sub)`) with yo
 is stored (the config needs its client secret, and the player's `friends` scope applies as usual).
 
 ```toml
-toddstack-accounts-server-sdk = { version = "0.13", features = ["axum"] }
+toddstack-accounts-server-sdk = { version = "0.15", features = ["axum"] }
 ```
 
 ```rust
@@ -473,6 +482,8 @@ derive from it. `http` is accepted only for `127.0.0.1`, `localhost` and `::1`; 
 **Issuer match:** the issuer must exactly match the local server's `ACCOUNTS_BASE_URL`. If you run accounts on `http://localhost:8790` (needed for passkeys), use `toddgriffin_at("http://localhost:8790", ..)`, not the `127.0.0.1` default.
 
 ## Added
+
+**0.15.0** (needs accounts-service after 0.12.0; breaking only for struct literals of `Profile`: add `admin: false`): `Profile::admin` (serde default `false`) and `Event::admin() -> Option<bool>` for `user.updated`, both behind the `admin_flag` permission (see Admin flag under Acting for a player). Needs no new call.
 
 **0.14.1**: formatting only, nothing changes for users of the crate.
 

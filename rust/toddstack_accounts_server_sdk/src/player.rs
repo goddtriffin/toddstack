@@ -49,8 +49,8 @@ use crate::{Error, Result};
 pub const MAX_IDEMPOTENCY_KEY_CHARS: usize = 100;
 
 /// What [`Player::profile`] answers: the claims for the scopes in both the
-/// player's grant and your project's allowed scopes, plus `visibility` and
-/// `suspended`. Fields behind a scope are `None` without it.
+/// player's grant and your project's allowed scopes, plus `visibility`,
+/// `suspended` and `admin`. Fields behind a scope are `None` without it.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Profile {
     pub sub: String,
@@ -70,6 +70,14 @@ pub struct Profile {
     /// Suspended players can be read but not written for: end their session.
     #[serde(default)]
     pub suspended: bool,
+    /// Whether the player is an admin of Todd Griffin's Projects: `true` only
+    /// for a non-suspended admin. Needs the `admin_flag` permission on your
+    /// project; without it the field is absent and this is `false`, so treat
+    /// `false` as "not an admin". Use it on your server only: never send it to
+    /// a client, never show who is an admin to other players, and never make it
+    /// the only check for real admin powers.
+    #[serde(default)]
+    pub admin: bool,
 }
 
 /// What [`Accounts::profile_by_sub`] and [`Accounts::profile_by_username`]
@@ -310,7 +318,8 @@ impl Player<'_> {
     }
 
     /// The player's claims for the scopes they granted and you may use, plus
-    /// `visibility` and `suspended`. Replaces `/oidc/me` after sign-in.
+    /// `visibility`, `suspended` and (with the `admin_flag` permission) `admin`.
+    /// Replaces `/oidc/me` after sign-in.
     ///
     /// # Errors
     /// [`Error::Server`] (`not_found` for a player who never signed in to your
