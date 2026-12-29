@@ -51,7 +51,7 @@ pub const MAX_IDEMPOTENCY_KEY_CHARS: usize = 100;
 /// What [`Player::profile`] answers: the claims for the scopes in both the
 /// player's grant and your project's allowed scopes, plus `visibility`,
 /// `suspended` and `admin`. Fields behind a scope are `None` without it.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 pub struct Profile {
     pub sub: String,
     /// With the `profile` scope.
@@ -73,11 +73,34 @@ pub struct Profile {
     /// Whether the player is an admin of Todd Griffin's Projects: `true` only
     /// for a non-suspended admin. Needs the `admin_flag` permission on your
     /// project; without it the field is absent and this is `false`, so treat
-    /// `false` as "not an admin". Use it on your server only: never send it to
-    /// a client, never show who is an admin to other players, and never make it
-    /// the only check for real admin powers.
-    #[serde(default)]
+    /// `false` as "not an admin".
+    ///
+    /// Never send it or log it. It is not serialized (a `Profile` returned as
+    /// JSON leaves it out) and `Debug` prints `[redacted]`. Use it on your
+    /// server only: never show who is an admin to other players, and never make
+    /// it the only check for real admin powers.
+    #[serde(default, skip_serializing)]
     pub admin: bool,
+}
+
+impl std::fmt::Debug for Profile {
+    /// Everything but `admin`, which prints as `[redacted]`: a stray `{:?}` in
+    /// a log must not say who is an admin.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Profile")
+            .field("sub", &self.sub)
+            .field("username", &self.username)
+            .field("preferred_username", &self.preferred_username)
+            .field("name", &self.name)
+            .field("picture", &self.picture)
+            .field("updated_at", &self.updated_at)
+            .field("email", &self.email)
+            .field("email_verified", &self.email_verified)
+            .field("visibility", &self.visibility)
+            .field("suspended", &self.suspended)
+            .field("admin", &"[redacted]")
+            .finish()
+    }
 }
 
 /// What [`Accounts::profile_by_sub`] and [`Accounts::profile_by_username`]

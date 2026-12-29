@@ -154,10 +154,14 @@ and `set_time_zone(tz)`. `accounts.report_as_player(&PlayerReport { reporter_sub
 clients only; no player has to agree to it), `profile.admin` is `true` for an admin who isn't suspended, and
 `Event::admin()` on a `user.updated` is `Some(true)` or `Some(false)`: `None` means "not included" (your project lacks
 the permission, or the event is not a `user.updated`), which is not the same as `Some(false)`. Without the permission `profile.admin`
-is `false`, so treat a missing value as not an admin. A suspended admin is `false`; after `user.suspended` and
-`user.reactivated` you get a `user.updated` with the effective value, so a cached `admin` ends right. Use it on your
-server only: never send it to a client, never show who is an admin to other players, and never use it as the only
-check for real admin powers. There is no way to list admins.
+is `false`, so treat a missing value as not an admin. The webhook is a prompt to re-read, not a guarantee: delivery stops
+after about 48 hours, and granting the permission sends no backfill, so a cached `admin` can be stale. Re-read the
+profile at sign-in and before anything that matters, or give the cache a maximum age. A suspended admin is `false`;
+after `user.suspended` and `user.reactivated` you also get a `user.updated` with the effective value, and events queued
+just before the permission is removed can still carry `admin` for up to about 48 hours. Use it on your server only:
+never send it to a client, never log it, never show who is an admin to other players, and never use it as the only
+check for real admin powers. `Profile::admin` is not serialized (a `Profile` returned as JSON leaves it out), and
+`Debug` for `Profile` and `Event` prints it as `[redacted]`. There is no way to list admins.
 
 Any account holder's public profile, for showing, blocking and reporting people who never used your project:
 `accounts.profile_by_sub(sub, viewer)` and `accounts.profile_by_username(name, viewer)` return `PublicProfile { sub,
@@ -483,7 +487,7 @@ derive from it. `http` is accepted only for `127.0.0.1`, `localhost` and `::1`; 
 
 ## Added
 
-**0.15.0** (needs accounts-service after 0.12.0; breaking only for struct literals of `Profile`: add `admin: false`): `Profile::admin` (serde default `false`) and `Event::admin() -> Option<bool>` for `user.updated`, both behind the `admin_flag` permission (see Admin flag under Acting for a player). Needs no new call.
+**0.15.0** (needs accounts-service after 0.12.0; breaking only for struct literals of `Profile`: add `admin: false`): `Profile::admin` (serde default `false`) and `Event::admin() -> Option<bool>` for `user.updated`, both behind the `admin_flag` permission (see Admin flag under Acting for a player). Needs no new call. `Profile::admin` is skipped when serializing and redacted in `Debug` (so is `data.admin` in `Event`'s `Debug`); deserializing is unchanged.
 
 **0.14.1**: formatting only, nothing changes for users of the crate.
 
