@@ -128,7 +128,10 @@ impl PartialEq<&str> for EventKind {
 }
 
 /// A verified event.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+///
+/// `Debug` prints `data.admin`, when there is one, as `[redacted]`: never log
+/// who is an admin.
+#[derive(Clone, Deserialize, PartialEq)]
 pub struct Event {
     /// Unique per event; repeated on retries.
     pub id: String,
@@ -138,6 +141,21 @@ pub struct Event {
     /// Always has `sub`; `session.signed_out` adds `sid`; `user.updated` adds the fields that changed (and `visibility`, `review` or `normal`; and `admin`, only if your project has the `admin_flag` permission), and the
     /// friendship events add `friend_sub`, and the friend request events add `from_sub` and `to_sub` (`friend_request.created` also `via_client`; `friendship.created` also `requests`).
     pub data: Value,
+}
+
+impl std::fmt::Debug for Event {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut data: Value = self.data.clone();
+        if let Some(admin) = data.get_mut("admin") {
+            *admin = Value::from("[redacted]");
+        }
+        f.debug_struct("Event")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("created_at", &self.created_at)
+            .field("data", &data)
+            .finish()
+    }
 }
 
 /// A friend request that a `friendship.created` settles.
@@ -192,7 +210,8 @@ impl Event {
     /// (`data.admin`): `Some` only when your project has the `admin_flag`
     /// permission, so `None` ("not included") differs from `Some(false)`.
     /// A suspended admin is `Some(false)`. Server-side use only; never send it
-    /// to a client or show who is an admin to other players.
+    /// to a client, never log it, and never show who is an admin to other
+    /// players. It is only a prompt to re-read the profile (see the README).
     #[must_use]
     pub fn admin(&self) -> Option<bool> {
         self.data.get("admin").and_then(Value::as_bool)
@@ -380,6 +399,20 @@ mod tests {
         );
         assert_eq!(Some(false), not_admin.admin());
         assert_eq!(None, verified(BODY).admin());
+    }
+
+    #[test]
+    fn debug_never_prints_the_admin_flag() {
+        let event: Event = verified(
+            r#"{"id":"e8","type":"user.updated","created_at":1700000000,"data":{"sub":"u1","admin":true}}"#,
+        );
+        let printed: String = format!("{event:?} {event:#?}");
+        assert!(!printed.contains("true"), "{printed}");
+        assert!(
+            printed.contains("[redacted]") && printed.contains("u1"),
+            "{printed}"
+        );
+        assert_eq!(Some(true), event.admin());
     }
 
     #[test]

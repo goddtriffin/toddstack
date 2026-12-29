@@ -565,3 +565,25 @@ async fn an_event_sends_expires_at_only_when_set() {
     assert!(first.get("expires_at").is_none(), "{first}");
     assert_eq!(json!("2026-12-02T08:00:00Z"), second["expires_at"]);
 }
+
+#[tokio::test]
+async fn the_admin_flag_is_read_but_never_serialized_or_printed() {
+    let fake: Fake = Fake::start(|_, _| {
+        ok(&json!({ "sub": SUB, "username": "alex", "visibility": "normal", "suspended": false, "admin": true }))
+    })
+    .await;
+    let profile = accounts(&fake.issuer, Some("s3cret"))
+        .player(SUB)
+        .unwrap()
+        .profile()
+        .await
+        .unwrap();
+    assert!(profile.admin);
+    let json: serde_json::Value = serde_json::to_value(&profile).unwrap();
+    assert!(json.get("admin").is_none(), "{json}");
+    assert_eq!("alex", json["username"]);
+    let printed: String = format!("{profile:?} {profile:#?}");
+    assert!(!printed.contains("true"), "{printed}");
+    assert!(printed.contains("admin: \"[redacted]\""), "{printed}");
+    assert!(printed.contains("alex"), "{printed}");
+}
