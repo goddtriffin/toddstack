@@ -49,7 +49,7 @@ async fn the_profile_reads_every_claim_and_the_review_and_suspended_flags() {
         ok(&json!({
             "sub": SUB, "username": "alex", "preferred_username": "alex", "name": "Alex",
             "picture": "https://assets.toddgriffin.me/a.jpg", "updated_at": 1_700_000_000,
-            "email": "a@b.c", "email_verified": true, "visibility": "review", "suspended": true,
+            "email": "a@b.c", "email_verified": true, "visibility": "review", "suspended": true, "admin": true,
         }))
     })
     .await;
@@ -70,12 +70,40 @@ async fn the_profile_reads_every_claim_and_the_review_and_suspended_flags() {
         email_verified: Some(true),
         visibility: Visibility::Review,
         suspended: true,
+        admin: true,
     };
     assert_eq!(expected, profile);
     let seen: Seen = only(&fake);
     assert_eq!("GET", seen.method);
     assert_eq!(format!("/api/v1/players/{SUB}"), seen.target);
     assert_eq!(Some(basic()), seen.authorization);
+}
+
+#[tokio::test]
+async fn a_profile_without_the_admin_field_reads_as_not_admin() {
+    let fake: Fake =
+        Fake::start(|_, _| ok(&json!({ "sub": SUB, "visibility": "normal", "suspended": false })))
+            .await;
+    let profile = accounts(&fake.issuer, Some("s3cret"))
+        .player(SUB)
+        .unwrap()
+        .profile()
+        .await
+        .unwrap();
+    let expected = toddstack_accounts_server_sdk::player::Profile {
+        sub: String::from(SUB),
+        username: None,
+        preferred_username: None,
+        name: None,
+        picture: None,
+        updated_at: None,
+        email: None,
+        email_verified: None,
+        visibility: Visibility::Normal,
+        suspended: false,
+        admin: false,
+    };
+    assert_eq!(expected, profile);
 }
 
 #[tokio::test]

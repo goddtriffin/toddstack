@@ -135,7 +135,7 @@ pub struct Event {
     #[serde(rename = "type")]
     pub kind: EventKind,
     pub created_at: i64,
-    /// Always has `sub`; `session.signed_out` adds `sid`; `user.updated` adds the fields that changed (and `visibility`, `review` or `normal`), and the
+    /// Always has `sub`; `session.signed_out` adds `sid`; `user.updated` adds the fields that changed (and `visibility`, `review` or `normal`; and `admin`, only if your project has the `admin_flag` permission), and the
     /// friendship events add `friend_sub`, and the friend request events add `from_sub` and `to_sub` (`friend_request.created` also `via_client`; `friendship.created` also `requests`).
     pub data: Value,
 }
@@ -186,6 +186,16 @@ impl Event {
             .get("visibility")
             .and_then(Value::as_str)
             .map(|v| crate::Visibility::from_wire(Some(v)))
+    }
+
+    /// Whether the person is an admin, for [`EventKind::UserUpdated`]
+    /// (`data.admin`): `Some` only when your project has the `admin_flag`
+    /// permission, so `None` ("not included") differs from `Some(false)`.
+    /// A suspended admin is `Some(false)`. Server-side use only; never send it
+    /// to a client or show who is an admin to other players.
+    #[must_use]
+    pub fn admin(&self) -> Option<bool> {
+        self.data.get("admin").and_then(Value::as_bool)
     }
 
     /// The dead token families, for [`EventKind::TokensRevoked`]
@@ -357,6 +367,19 @@ mod tests {
         );
         assert_eq!(Some(Visibility::Normal), normal.visibility());
         assert_eq!(None, verified(BODY).visibility());
+    }
+
+    #[test]
+    fn user_updated_carries_the_admin_flag_only_when_included() {
+        let admin: Event = verified(
+            r#"{"id":"e8","type":"user.updated","created_at":1700000000,"data":{"sub":"u1","admin":true}}"#,
+        );
+        assert_eq!(Some(true), admin.admin());
+        let not_admin: Event = verified(
+            r#"{"id":"e9","type":"user.updated","created_at":1700000000,"data":{"sub":"u1","admin":false}}"#,
+        );
+        assert_eq!(Some(false), not_admin.admin());
+        assert_eq!(None, verified(BODY).admin());
     }
 
     #[test]
